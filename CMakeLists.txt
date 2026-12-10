@@ -1,0 +1,72 @@
+cmake_minimum_required(VERSION 3.13)
+# C only: nothing in arqPCKT's build is C++ (Arqulators' app then draws with SDL's renderer).
+project(arqPCKT C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_EXTENSIONS ON)
+if(NOT CMAKE_BUILD_TYPE)
+	set(CMAKE_BUILD_TYPE Release)
+endif()
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+
+set(CORE_SOURCES
+	src/pckt.c
+)
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+	include(CheckCSourceCompiles)
+	check_c_source_compiles("#if !defined(__ARM_ARCH) || __ARM_ARCH < 7 || __ARM_ARCH_PROFILE == 'M'
+#error not ARMv7-A or later
+#endif
+int main(void) { return 0; }" ARQ_PCKT_THUMB2)
+	# Thumb-2's smaller machine code improves i-cache locality and cuts the binary's size by about 20%
+	if(ARQ_PCKT_THUMB2)
+		add_compile_options(-mthumb)
+		add_link_options(-mthumb)
+	endif()
+endif()
+
+# Arqulators, from the arqulators submodule (git submodule update --init): libretro.h and the libretro
+# core's options, RetroArch's archive reading, and the app; the V30MZ and the TLCS-900/H as they come.
+if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
+	message(FATAL_ERROR "arqPCKT builds with the arqulators submodule: git submodule update --init")
+endif()
+add_subdirectory(arqulators)
+
+add_library(arq_pckt STATIC ${CORE_SOURCES})
+target_include_directories(arq_pckt PUBLIC src)
+target_link_libraries(arq_pckt PUBLIC m)
+target_compile_options(arq_pckt PRIVATE -O3 -falign-functions=64)
+include(CheckIPOSupported)
+check_ipo_supported(RESULT ipo)
+if(ipo)
+	set_property(TARGET arq_pckt PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+endif()
+
+# Headless runner for games and test ROMs
+add_executable(pcktrun tests/pcktrun.c)
+target_link_libraries(pcktrun arq_pckt ZLIB::ZLIB m)
+
+# The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
+# games in a .zip or .7z (arqulators-archive)
+add_library(arq_pckt_libretro SHARED libretro/libretro.c)
+if(ANDROID)
+	set_target_properties(arq_pckt_libretro PROPERTIES OUTPUT_NAME arq_pckt_libretro_android)
+endif()
+target_link_libraries(arq_pckt_libretro arq_pckt arqulators-libretro arqulators-archive ZLIB::ZLIB m)
+set_target_properties(arq_pckt_libretro PROPERTIES PREFIX "")
+target_link_options(arq_pckt_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
+
+# arq_pckt, the standalone app: Arqulators' (arqulators/app) with the core linked in, named by app.cmake
+option(ARQ_PCKT_APP "Build arq_pckt, the standalone SDL2 app" OFF)
+if(ARQ_PCKT_APP)
+	arqulators_app(arq_pckt-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
+		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		LIBS arq_pckt arqulators-libretro)
+endif()
+
+# Drives the libretro core like a frontend and checks save states replay exactly
+add_executable(coretest tests/coretest.c)
+target_include_directories(coretest PRIVATE arqulators/libretro)
+target_link_libraries(coretest ZLIB::ZLIB dl)
