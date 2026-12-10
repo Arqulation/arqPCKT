@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 #include <zlib.h>
 
 // The libretro core: the small handhelds, the system picked by the game's extension (or, in an archive,
@@ -102,7 +103,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 	info->geometry = (struct retro_game_geometry) { s->width, s->height, PCKT_MAX_WIDTH, PCKT_MAX_HEIGHT,
 		(float) s->width / (float) s->height };
 	info->timing.fps = s->fps;
-	info->timing.sample_rate = PCKT_SOUND_RATE;
+	info->timing.sample_rate = s->soundRate;
 }
 
 void retro_set_controller_port_device(unsigned port, unsigned device) {
@@ -116,12 +117,91 @@ void retro_reset(void) {
 	}
 }
 
+// The buttons, as ares's own frontend lays them out on a pad: the WonderSwan's X pad on the d-pad, its
+// Y pad on the shoulders (Y1 L, Y2 L2, Y3 R, Y4 R2), B and A on the bottom and right face buttons, Start;
+// and the sound button, which ares leaves off, on Select. The Pocket Challenge V2's arrows on the d-pad,
+// Circle, Clear and Pass on the bottom, right and left face buttons, View on Start, Escape on Select.
+struct Button {
+	unsigned id;
+	uint16_t bit;
+	const char* name;
+};
+
+static const struct Button wonderSwanButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PCKT_WS_X1, "X1 (Up)" },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, PCKT_WS_X2, "X2 (Right)" },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, PCKT_WS_X3, "X3 (Down)" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, PCKT_WS_X4, "X4 (Left)" },
+	{ RETRO_DEVICE_ID_JOYPAD_L, PCKT_WS_Y1, "Y1" },
+	{ RETRO_DEVICE_ID_JOYPAD_L2, PCKT_WS_Y2, "Y2" },
+	{ RETRO_DEVICE_ID_JOYPAD_R, PCKT_WS_Y3, "Y3" },
+	{ RETRO_DEVICE_ID_JOYPAD_R2, PCKT_WS_Y4, "Y4" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_WS_B, "B" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_WS_A, "A" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, PCKT_WS_START, "Start" },
+	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_WS_VOLUME, "Sound" },
+};
+
+static const struct Button pocketChallengeButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PCKT_PC2_UP, "Up" },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, PCKT_PC2_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, PCKT_PC2_LEFT, "Left" },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, PCKT_PC2_RIGHT, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, PCKT_PC2_PASS, "Pass" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_PC2_CIRCLE, "Circle" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_PC2_CLEAR, "Clear" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, PCKT_PC2_VIEW, "View" },
+	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_PC2_ESCAPE, "Escape" },
+};
+
+static const struct Button* buttons;
+static size_t buttonCount;
+
+static void setButtons(enum PcktSystem system) {
+	buttons = NULL;
+	buttonCount = 0;
+	if (system == PCKT_WONDERSWAN || system == PCKT_WONDERSWAN_COLOR) {
+		buttons = wonderSwanButtons;
+		buttonCount = sizeof wonderSwanButtons / sizeof *wonderSwanButtons;
+	} else if (system == PCKT_POCKET_CHALLENGE_V2) {
+		buttons = pocketChallengeButtons;
+		buttonCount = sizeof pocketChallengeButtons / sizeof *pocketChallengeButtons;
+	}
+	struct retro_input_descriptor descriptors[16];
+	size_t n = 0;
+	for (size_t i = 0; i < buttonCount; i++) {
+		descriptors[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, buttons[i].name };
+	}
+	descriptors[n] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
+	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, descriptors);
+}
+
+// The picture turned a quarter left when a WonderSwan game is played upright, as ares turns its screen
+static unsigned rotationShown;
+
+static void showRotation(void) {
+	unsigned const rotation = pckt.rotation == 90 ? 1 : 0;
+	if (rotation != rotationShown) {
+		environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, (void*) &rotation);
+		rotationShown = rotation;
+	}
+}
+
 void retro_run(void) {
 	input_poll_cb();
+	uint16_t held = 0;
+	for (size_t i = 0; i < buttonCount; i++) {
+		if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id)) {
+			held |= buttons[i].bit;
+		}
+	}
+	pckt.buttons = held;
+	pcktSetTime(&pckt, (int64_t) time(NULL));
 	pcktRunFrame(&pckt);
 	if (pckt.soundFrames) {
 		audio_batch_cb(pckt.sound, pckt.soundFrames);
 	}
+	showRotation();
 	const struct PcktSystemInfo* const s = pcktSystemInfo(pckt.system);
 	video_cb(pckt.picture, s->width, s->height, s->width * sizeof(uint32_t));
 }
@@ -293,6 +373,11 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	loaded = true;
+	setButtons(system);
+	unsigned const rotation = 0;
+	environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, (void*) &rotation);
+	rotationShown = 0;
+	showRotation();
 	return true;
 }
 
@@ -339,12 +424,27 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 	(void) code;
 }
 
+// The save (the cartridge's SRAM or EEPROM), its clock, and the console's RAM
+static void* memory(unsigned id, size_t* size) {
+	*size = 0;
+	if (!loaded) {
+		return NULL;
+	}
+	switch (id) {
+	case RETRO_MEMORY_SAVE_RAM: return pcktMemory(&pckt, PCKT_MEMORY_SAVE, size);
+	case RETRO_MEMORY_RTC: return pcktMemory(&pckt, PCKT_MEMORY_CLOCK, size);
+	case RETRO_MEMORY_SYSTEM_RAM: return pcktMemory(&pckt, PCKT_MEMORY_RAM, size);
+	default: return NULL;
+	}
+}
+
 void* retro_get_memory_data(unsigned id) {
-	(void) id;
-	return NULL;
+	size_t size;
+	return memory(id, &size);
 }
 
 size_t retro_get_memory_size(unsigned id) {
-	(void) id;
-	return 0;
+	size_t size;
+	memory(id, &size);
+	return size;
 }

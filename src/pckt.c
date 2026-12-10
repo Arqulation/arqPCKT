@@ -2,30 +2,49 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pckt.h"
+#include "ws/ws.h"
 
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
 // The screens and frame rates: the WonderSwans' and Neo Geo Pockets' as ares has them (3.072 MHz, 256
-// clocks a line and 159 lines; 6.144 MHz, 515 clocks and 199 lines), the rest as MAME's drivers have
-// them until their documents are read. The BIOS files are MAME's (their sizes and CRCs).
+// clocks a line and 159 lines, a sound sample each 128 clocks; 6.144 MHz, 515 clocks and 199 lines),
+// the rest as MAME's drivers have them until their documents are read. The BIOS files are MAME's (their
+// sizes and CRCs). A WonderSwan's boot ROM isn't needed: without one the game starts at once, from what the
+// boot ROM leaves when it hands over (src/ws/ws.c, docs/OPEN.md).
 static const struct PcktSystemInfo systems[PCKT_SYSTEMS] = {
-	[PCKT_WONDERSWAN] = { "WonderSwan", "ws", 224, 144, 3072000.0 / (256 * 159), { { 0 } } },
-	[PCKT_WONDERSWAN_COLOR] = { "WonderSwan Color", "wsc", 224, 144, 3072000.0 / (256 * 159), { { 0 } } },
-	[PCKT_POCKET_CHALLENGE_V2] = { "Pocket Challenge V2", "pc2", 224, 144, 3072000.0 / (256 * 159), { { 0 } } },
-	[PCKT_NEOGEO_POCKET] = { "Neo Geo Pocket", "ngp", 160, 152, 6144000.0 / (515 * 199),
+	[PCKT_WONDERSWAN] = { "WonderSwan", "ws", 224, 144, 3072000.0 / (256 * 159), WS_SOUND_RATE, { { 0 } } },
+	[PCKT_WONDERSWAN_COLOR] = { "WonderSwan Color", "wsc", 224, 144, 3072000.0 / (256 * 159), WS_SOUND_RATE,
+		{ { 0 } } },
+	[PCKT_POCKET_CHALLENGE_V2] = { "Pocket Challenge V2", "pc2", 224, 144, 3072000.0 / (256 * 159),
+		WS_SOUND_RATE, { { 0 } } },
+	[PCKT_NEOGEO_POCKET] = { "Neo Geo Pocket", "ngp", 160, 152, 6144000.0 / (515 * 199), 48000,
 		{ { "the Neo Geo Pocket's BIOS", "ngp_bios.ngp", "ngp.zip", 0x10000, 0x6232df8d } } },
-	[PCKT_NEOGEO_POCKET_COLOR] = { "Neo Geo Pocket Color", "ngc|npc", 160, 152, 6144000.0 / (515 * 199),
+	[PCKT_NEOGEO_POCKET_COLOR] = { "Neo Geo Pocket Color", "ngc|npc", 160, 152, 6144000.0 / (515 * 199), 48000,
 		{ { "the Neo Geo Pocket Color's BIOS", "ngpcbios.rom", "ngpc.zip", 0x10000, 0x6eeb6f40 } } },
-	[PCKT_POKEMON_MINI] = { "Pokemon Mini", "min", 96, 64, 72.0,
+	[PCKT_POKEMON_MINI] = { "Pokemon Mini", "min", 96, 64, 72.0, 48000,
 		{ { "the Pokemon Mini's BIOS", "bios.min", "pokemini.zip", 0x1000, 0xaed3c14d } } },
-	[PCKT_GAME_MASTER] = { "Game Master", "bin", 61, 64, 60.0,
+	[PCKT_GAME_MASTER] = { "Game Master", "bin", 61, 64, 60.0, 48000,
 		{ { "the Game Master's CPU ROM", "d78c11agf_e19.u1", "gmaster.zip", 0x1000, 0x05cc45e5 } } },
-	[PCKT_GAMECOM] = { "Game.com", "tgc", 200, 160, 59.732155,
+	[PCKT_GAMECOM] = { "Game.com", "tgc", 200, 160, 59.732155, 48000,
 		{ { "the Game.com's internal ROM", "internal.bin", "gamecom.zip", 0x1000, 0xa0cec361 },
 			{ "the Game.com's kernel ROM", "external.bin", "gamecom.zip", 0x40000, 0xe235a589 } } },
 };
+
+#define SAME(a, b) ((int) (a) == (int) (b))
+_Static_assert(SAME(PCKT_WS_Y1, WS_Y1) && SAME(PCKT_WS_X4, WS_X4) && SAME(PCKT_WS_B, WS_B) &&
+	SAME(PCKT_WS_A, WS_A) && SAME(PCKT_WS_START, WS_START) && SAME(PCKT_WS_VOLUME, WS_VOLUME),
+	"pckt.h's WonderSwan buttons are ws.h's");
+_Static_assert(SAME(PCKT_PC2_UP, PC2_UP) && SAME(PCKT_PC2_RIGHT, PC2_RIGHT) && SAME(PCKT_PC2_PASS, PC2_PASS) &&
+	SAME(PCKT_PC2_CIRCLE, PC2_CIRCLE) && SAME(PCKT_PC2_CLEAR, PC2_CLEAR) && SAME(PCKT_PC2_VIEW, PC2_VIEW) &&
+	SAME(PCKT_PC2_ESCAPE, PC2_ESCAPE), "pckt.h's Pocket Challenge V2 buttons are ws.h's");
+#undef SAME
+_Static_assert(WS_SOUND_MAX <= PCKT_SOUND_FRAMES, "a WonderSwan frame's sound fits");
+
+static bool isWonderSwan(enum PcktSystem system) {
+	return system == PCKT_WONDERSWAN || system == PCKT_WONDERSWAN_COLOR || system == PCKT_POCKET_CHALLENGE_V2;
+}
 
 const struct PcktSystemInfo* pcktSystemInfo(enum PcktSystem system) {
 	return system < PCKT_SYSTEMS ? &systems[system] : NULL;
@@ -76,6 +95,11 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 		p->biosSize[i] = biosSize[i];
 		ok = ok && p->bios[i];
 	}
+	if (ok && isWonderSwan(system)) {
+		enum WsModel const model = system == PCKT_WONDERSWAN ? WS_WONDERSWAN
+			: system == PCKT_WONDERSWAN_COLOR ? WS_WONDERSWAN_COLOR : WS_POCKET_CHALLENGE_V2;
+		ok = wsLoad(model, rom, romSize, NULL, 0);
+	}
 	if (!ok) {
 		pcktUnload(p);
 		return false;
@@ -85,6 +109,9 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 }
 
 void pcktUnload(struct Pckt* p) {
+	if (isWonderSwan(p->system)) {
+		wsUnload();
+	}
 	free(p->rom);
 	free(p->bios[0]);
 	free(p->bios[1]);
@@ -97,11 +124,45 @@ void pcktReset(struct Pckt* p) {
 	p->soundFrames = 0;
 	p->frame = 0;
 	p->soundCarry = 0;
+	if (isWonderSwan(p->system)) {
+		// ares's reset is a power cycle
+		wsPower();
+		p->rotation = ws.m.ppu.rotation;
+	}
+}
+
+void pcktSetTime(struct Pckt* p, int64_t now) {
+	p->now = now;
+}
+
+static void wonderSwanFrame(struct Pckt* p) {
+	wsSetTime(p->now);
+	if (ws.hasRtc && !p->clockCaughtUp) {
+		// The frontend has put the saved clock back by now
+		wsRtcLoad(p->now);
+	}
+	p->clockCaughtUp = true;
+	if (wsRunFrame(p->buttons)) {
+		for (unsigned y = 0; y < WS_HEIGHT; y++) {
+			memcpy(p->picture + y * WS_WIDTH, ws.picture + y * WS_WIDTH, WS_WIDTH * sizeof *p->picture);
+		}
+	}
+	p->soundFrames = ws.soundFrames;
+	memcpy(p->sound, ws.sound, ws.soundFrames * 2 * sizeof *p->sound);
+	p->rotation = ws.m.ppu.rotation;
+	if (ws.hasRtc) {
+		wsRtcSave(p->now);
+	}
+	p->frame++;
 }
 
 void pcktRunFrame(struct Pckt* p) {
+	if (isWonderSwan(p->system)) {
+		wonderSwanFrame(p);
+		return;
+	}
 	// No system runs yet: a black screen and silence, as long as a frame lasts
-	double const samples = PCKT_SOUND_RATE / systems[p->system].fps + p->soundCarry;
+	double const samples = systems[p->system].soundRate / systems[p->system].fps + p->soundCarry;
 	size_t const whole = (size_t) samples;
 	p->soundCarry = samples - (double) whole;
 	p->soundFrames = whole < PCKT_SOUND_FRAMES ? whole : PCKT_SOUND_FRAMES;
@@ -109,12 +170,40 @@ void pcktRunFrame(struct Pckt* p) {
 	p->frame++;
 }
 
-// A state: "PCKT", its version, the system, then the frame count and the sound's carry
-enum { STATE_VERSION = 1, STATE_SIZE = 4 + 4 + 4 + 8 + 8 };
+void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
+	*size = 0;
+	if (!isWonderSwan(p->system)) {
+		return NULL;
+	}
+	switch (which) {
+	case PCKT_MEMORY_SAVE:
+		if (ws.hasSram) {
+			*size = ws.sramSize;
+			return ws.sram;
+		}
+		if (ws.hasEeprom) {
+			*size = ws.m.cartEeprom.size;
+			return ws.m.cartEeprom.data;
+		}
+		return NULL;
+	case PCKT_MEMORY_CLOCK:
+		if (ws.hasRtc) {
+			*size = sizeof ws.m.rtcRam;
+			return ws.m.rtcRam;
+		}
+		return NULL;
+	case PCKT_MEMORY_RAM:
+		*size = ws.iramSize;
+		return ws.m.iram;
+	}
+	return NULL;
+}
+
+// A state: "PCKT", its version, the system, the frame count and the sound's carry, then the machine's
+enum { STATE_VERSION = 2, STATE_SIZE = 4 + 4 + 4 + 8 + 8 };
 
 size_t pcktStateSize(const struct Pckt* p) {
-	(void) p;
-	return STATE_SIZE;
+	return STATE_SIZE + (isWonderSwan(p->system) ? wsStateSize() : 0);
 }
 
 static void put32(uint8_t* at, uint32_t v) {
@@ -134,12 +223,21 @@ void pcktSave(const struct Pckt* p, uint8_t* data) {
 	put32(data + 12, (uint32_t) p->frame);
 	put32(data + 16, (uint32_t) (p->frame >> 32));
 	memcpy(data + 20, &p->soundCarry, 8);
+	if (isWonderSwan(p->system)) {
+		wsStateSave(data + STATE_SIZE);
+	}
 }
 
 bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
-	if (size < STATE_SIZE || memcmp(data, "PCKT", 4) || get32(data + 4) != STATE_VERSION ||
+	if (size < pcktStateSize(p) || memcmp(data, "PCKT", 4) || get32(data + 4) != STATE_VERSION ||
 		get32(data + 8) != (uint32_t) p->system) {
 		return false;
+	}
+	if (isWonderSwan(p->system)) {
+		if (!wsStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
+			return false;
+		}
+		p->rotation = ws.m.ppu.rotation;
 	}
 	double carry;
 	memcpy(&carry, data + 20, 8);

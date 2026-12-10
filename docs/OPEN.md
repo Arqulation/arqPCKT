@@ -141,3 +141,66 @@ From NEC's manual, with no hardware measurement yet:
     timing notes measure 2 for most instructions, and 1 for LEA, LDS, LES and POP of a word.
 18. **An address register changed by the instruction before** adds 1 clock (NEC, Appendix A note
     3: not for LEA, and not between PUSHes or POPs). The core doesn't model it.
+
+## The WonderSwan machine (`src/ws`, ported from ares)
+
+`src/ws` is ares's WonderSwan, WonderSwan Color, SwanCrystal and Pocket Challenge V2 (ares-emu/ares
+0aafd85, `ares/ws`, with mia's cartridge analysis) in C, in ares's default mode (Pixel Accuracy off).
+It is checked against ares itself, built out of tree and run headless with the same start and the same
+buttons: the picture of every frame, the sound sample by sample, and the CPU's registers and clock
+before every instruction. That check builds the port with the V30MZ as first ported (Arqulators
+41a78da), whose clocks are ares's; the core as it is now takes NEC's clocks where they differ (the
+V30MZ's Decided list above), so its timing differs from ares's by design. Over the No-Intro
+WonderSwan and WonderSwan Color sets and MAME's Pocket Challenge V2 list (279 games), 3,000 frames
+each with scripted buttons: 258 match ares in every frame's picture and in the sound; 2 keep time on
+the cartridge's clock, which ares sets from the wall clock; 19 differ, all but one only after the
+random buttons start, and are being looked into. Where the port does what ares doesn't, or ares and
+another source disagree, it is listed here.
+
+The sources: the **WSdev wiki** (ws.nesdev.org: Boot_ROM, ROM_header, SoC, Display/IO_Ports), and
+**ares**'s code.
+
+### Where the port isn't ares
+
+29. **No boot ROM.** ares always runs one (its download ships them). arqPCKT runs none: the core can
+    take one (wsLoad), untried, but no frontend offers it yet. It starts the game with what the boot
+    ROM leaves when it hands over, from the WSdev wiki's Boot_ROM page: HW_FLAGS with the boot ROM
+    locked out and the footer's ROM width and wait (footer byte 12, bits 2 and 3; ROM_header says
+    these are HW_FLAGS bits 2 and 3), the LCD on, the CPU's registers, and on the Color and
+    SwanCrystal DISP_MODE 0x0A, KEYPAD 0x40, the console EEPROM write-protected unless footer byte 9
+    bit 7 says not to, and RAM 0xFE00-0xFFFF 0xFF. Without this, a cartridge on a 16-bit bus reads
+    its own reset jump 8 bits at a time and never starts (as in ares with no boot ROM). Not done,
+    because the wiki doesn't give them: the flags (the wiki has "$F082/$F086?"), the mono models'
+    ports other than these, and the boot ROM's stub at RAM 0x0400 (the work RAM stays as power on
+    leaves it, all 0). The Pocket Challenge V2 gets the mono hand-over. The check against ares gives
+    ares this same start, through its own port handlers.
+30. **Where a frame ends.** ares stops a frame inside the catch-up after the CPU's step in which the
+    display ends it, and does the rest (the display's next line, the sound's and the serial port's
+    turns, the rest of the CPU's instruction) at the start of the next one, after reading the
+    buttons. arqPCKT finishes the instruction and the catch-up, then stops, and reads the buttons at
+    the start of the next frame. The work and its order are the same; the samples made in that
+    tail, usually one, come a frame earlier, and an instruction that reads the keypad in that tail
+    sees the earlier buttons. The pictures and the sound, as one stream, are the same as ares's.
+31. **The real-time clock's calendar.** ares looks the month's length up by the month's BCD value
+    (so each month gets the next one's length, and from October it reads past its table), and
+    takes a leap year from the BCD year's low two bits (missing 12, 16 and the like, counting 10, 14
+    and 18). The port takes the month and year as the numbers they are: a month that isn't one gets
+    31 days, and a year divisible by 4 is a leap year (the chip's years are 2000-2099). The S-3511A
+    datasheet would settle what the chip does with a month that isn't one; not read yet.
+32. **Frames that never end.** With LCD_VTOTAL 255, ares's frame never ends (its line counter is 8
+    bits, and the frame ends at 256 lines), so its run never returns. The port stops after 500
+    lines' time and returns with no new picture.
+33. **Interframe blending**, on by default in ares (a picture's setting there), isn't in the core.
+34. **The Volume button** is on Select. ares's own frontend leaves it off.
+35. **Not saved yet**: the console's EEPROM (owner name and settings), and a WonderWitch cartridge's
+    flash. They work in a session but aren't kept between runs.
+
+### Where ares and other sources disagree
+
+36. **Keypad rows**: with more than one row selected at once, ares gives the last one's buttons, not
+    a mix of the rows. Unknown on hardware; the port does what ares does.
+37. **DMA_CTRL**: ares writes the direction from bit 6 and reads it back at bit 0. The port does the
+    same; unknown on hardware.
+38. **SND_HYPER_CHAN_CTRL (0x6B) bit 4**: ares checks it in the read, where it can't be set, to reset
+    the Hyper Voice channel, so the reset never happens; writing the bit does nothing either. The
+    port leaves the dead check out. What writing bit 4 does on hardware is unknown here.

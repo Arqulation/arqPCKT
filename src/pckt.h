@@ -9,7 +9,8 @@
 
 // arqPCKT's machines: the small handhelds, one at a time, picked by the game's file. Each system is
 // ported to C from ares (the WonderSwans and Neo Geo Pockets) or written from its documents (the rest);
-// until its port lands, a system loads its game and BIOS and shows a black screen.
+// until its port lands, a system loads its game and BIOS and shows a black screen. The WonderSwans' port
+// is src/ws.
 
 enum PcktSystem {
 	PCKT_WONDERSWAN,
@@ -37,6 +38,7 @@ struct PcktSystemInfo {
 	const char* extensions; // its games' extensions, |-separated
 	unsigned width, height; // its screen
 	double fps;
+	unsigned soundRate;     // its sound's samples a second
 	struct PcktBios bios[2]; // the BIOS files it needs (size 0: none)
 };
 
@@ -46,8 +48,27 @@ enum PcktSystem pcktSystemFor(const char* extension);
 
 #define PCKT_MAX_WIDTH 224
 #define PCKT_MAX_HEIGHT 160
-#define PCKT_SOUND_RATE 48000
-#define PCKT_SOUND_FRAMES 1024 // the most one frame makes (48000 / 59.7 is 804)
+#define PCKT_SOUND_FRAMES 1024 // the most one frame makes (48000 / 59.7 is 804; a WonderSwan's, 1000)
+
+// The buttons, as bits of Pckt.buttons. The WonderSwan's: the pad on the left X1-X4 (up, right, down,
+// left as a horizontal game holds it), the one above it Y1-Y4, A, B, Start and the sound button; when a
+// game turns the screen upright, the console reads the Y pad as X and the X as Y (ares's keypad), so the
+// X pad still steers. The Pocket Challenge V2's are its own.
+enum {
+	PCKT_WS_Y1 = 1 << 0, PCKT_WS_Y2 = 1 << 1, PCKT_WS_Y3 = 1 << 2, PCKT_WS_Y4 = 1 << 3,
+	PCKT_WS_X1 = 1 << 4, PCKT_WS_X2 = 1 << 5, PCKT_WS_X3 = 1 << 6, PCKT_WS_X4 = 1 << 7,
+	PCKT_WS_B = 1 << 8, PCKT_WS_A = 1 << 9, PCKT_WS_START = 1 << 10, PCKT_WS_VOLUME = 1 << 11,
+	PCKT_PC2_UP = 1 << 0, PCKT_PC2_DOWN = 1 << 1, PCKT_PC2_LEFT = 1 << 2, PCKT_PC2_RIGHT = 1 << 3,
+	PCKT_PC2_PASS = 1 << 4, PCKT_PC2_CIRCLE = 1 << 5, PCKT_PC2_CLEAR = 1 << 6, PCKT_PC2_VIEW = 1 << 7,
+	PCKT_PC2_ESCAPE = 1 << 8,
+};
+
+// The memories a frontend keeps or looks into
+enum PcktMemory {
+	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM
+	PCKT_MEMORY_CLOCK, // the cartridge clock's registers and the time they were saved (pcktSetTime)
+	PCKT_MEMORY_RAM,   // the console's RAM
+};
 
 struct Pckt {
 	enum PcktSystem system;
@@ -55,14 +76,22 @@ struct Pckt {
 	size_t romSize;
 	uint8_t* bios[2];
 	size_t biosSize[2];
-	// The last frame: width by height of the system's screen, 0RGB8888, a row each width pixels
+	// The buttons held, for the next frame (the bits above)
+	uint16_t buttons;
+	// The last frame: width by height of the system's screen, 0RGB8888, a row each width pixels. A frame
+	// that ended early (a WonderSwan Color's game turning it off) leaves the last one.
 	uint32_t picture[PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT];
-	// Its sound, 16-bit stereo at PCKT_SOUND_RATE
+	// Its sound, 16-bit stereo at the system's soundRate
 	int16_t sound[2 * PCKT_SOUND_FRAMES];
 	size_t soundFrames;
+	// How the picture is shown: 0, or 90 turned a quarter left (a WonderSwan game played upright)
+	unsigned rotation;
 	// Frames since power on, and the sound's fraction of a sample carried between frames
 	uint64_t frame;
 	double soundCarry;
+	// The time (seconds since 1970) for a cartridge's clock: the frontend's, given each frame
+	int64_t now;
+	bool clockCaughtUp;
 };
 
 // The game and the system's BIOS files (bios[i] NULL where the system needs none) are copied. False if
@@ -72,6 +101,11 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 void pcktUnload(struct Pckt* p);
 void pcktReset(struct Pckt* p);
 void pcktRunFrame(struct Pckt* p);
+// The wall clock's time, which a cartridge clock runs on from when its memory was last saved: the
+// first frame catches it up, and each frame records the time in its memory
+void pcktSetTime(struct Pckt* p, int64_t now);
+// One of the memories above, or NULL (and size 0) where the game has none
+void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size);
 
 size_t pcktStateSize(const struct Pckt* p);
 void pcktSave(const struct Pckt* p, uint8_t* data);

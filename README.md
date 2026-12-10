@@ -4,8 +4,10 @@ A libretro core, with its own standalone app, for small handhelds, for ARM and x
 WonderSwan, WonderSwan Color and SwanCrystal, the Pocket Challenge V2, the Neo Geo Pocket and Neo Geo
 Pocket Color, the Pokémon Mini, the Game Master and the Game.com.
 
-**Early days.** Each system's games and BIOS files load, and the screen stays black: no system runs
-yet. The WonderSwans come first (docs/PLAN.md).
+**Early days.** The WonderSwan, WonderSwan Color and Pocket Challenge V2 play, ported from ares; a
+WonderSwan Color game runs on a WonderSwan Color (the SwanCrystal is in the core, not offered yet). The
+other systems' games and BIOS files load, and their screen stays black until they're ported
+(docs/PLAN.md). Where the port does what ares doesn't, it is listed in docs/OPEN.md.
 
 ## Legal
 
@@ -29,7 +31,24 @@ yet. The WonderSwans come first (docs/PLAN.md).
 | Game.com | `.tgc` | `gamecom.zip` (`internal.bin` and `external.bin`), or both loose |
 
 A BIOS file is found by its size and CRC, so in a .zip it may have any name (MAME's or TOSEC's). Games
-inside `.zip` and `.7z` archives open too.
+inside `.zip` and `.7z` archives open too. A WonderSwan game starts at once, from what the console's
+boot ROM leaves when it hands over; no boot ROM is needed.
+
+## Controls
+
+The buttons are laid out on a RetroPad as ares's own frontend lays them out, with the WonderSwan's
+Sound button, which ares leaves off, on Select:
+
+| WonderSwan | RetroPad | | Pocket Challenge V2 | RetroPad |
+| --- | --- | --- | --- | --- |
+| X1-X4 | D-pad | | Arrows | D-pad |
+| Y1, Y2, Y3, Y4 | L, L2, R, R2 | | Circle, Clear, Pass | B, A, Y |
+| A, B | A, B | | View | Start |
+| Start | Start | | Escape | Select |
+| Sound | Select | | | |
+
+A game played upright turns the picture a quarter left, and the console reads the pads turned with it,
+so the D-pad still steers.
 
 ## Building
 
@@ -67,8 +86,8 @@ Code taken from other projects, each under its own license (see License):
 - **Inter** (The Inter Project Authors) and **Chakra Petch** (The Chakra Petch Project Authors),
   OFL-1.1: the app's fonts.
 
-To come: **ares** (ISC: the ares team, Near and others), whose WonderSwan and Neo Geo Pocket, with
-their V30MZ and TLCS-900/H, are being ported to C (the V30MZ in Arqulators' `cpu/v30`).
+- **ares** (ISC: the ares team, Near and others): the WonderSwans (`src/ws`) and their V30MZ (Arqulators'
+  `cpu/v30`), ported to C. Its Neo Geo Pocket and TLCS-900/H are to come.
 
 ## License
 
