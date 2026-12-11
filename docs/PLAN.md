@@ -26,11 +26,15 @@
 
 1. The skeleton: loaders for every system's files and BIOS, a black picture, `pcktrun`, this plan and
    docs/OPEN.md. **Done.**
-2. The V30MZ in Arqulators, with its fuzz against ares and its tests from the WSdev wiki. **Done, on an
-   Arqulators branch; the manual and hardware tests are still to be read and run.**
+2. The V30MZ in Arqulators, with its fuzz against ares and its tests from the WSdev wiki. **Done**, in
+   Arqulators' main, checked against NEC's manual and two test suites that pass on the chip too; it
+   follows them where ares doesn't (docs/OPEN.md).
 3. The WonderSwan and the Pocket Challenge V2: memory map, interrupts, timers, display, sound, EEPROM,
-   mappers, keys, rotation. Then every set swept headless, and pictures and traces compared with MAME's.
-4. The WonderSwan Color and SwanCrystal: colour modes, DMA, Hyper Voice.
+   mappers, keys, rotation. Then every set swept headless, and pictures and traces compared with ares's.
+   **Done**: the same pictures and sound as ares over every game (docs/OPEN.md, where the port isn't
+   ares). Not yet: the console's EEPROM and WonderWitch flash kept between runs, a boot ROM option.
+4. The WonderSwan Color and SwanCrystal: colour modes, DMA, Hyper Voice. **Done**, with milestone 3
+   (ares has them together). Not yet: the SwanCrystal as a choice in the frontend.
 5. The Neo Geo Pocket and Color: the TLCS-900/H (Arqulators), K1GE/K2GE, the Z80, the T6W28 and DACs,
    flash saves, the BIOS.
 6. The Pokémon Mini: the S1C88, display, timers, sound, rumble, infrared, clock.
