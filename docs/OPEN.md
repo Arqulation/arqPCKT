@@ -153,11 +153,19 @@ before every instruction. That check builds the port with the V30MZ as first por
 V30MZ's Decided list above), so its timing differs from ares's by design. Over the No-Intro
 WonderSwan and WonderSwan Color sets and MAME's Pocket Challenge V2 list (279 games), 3,000 frames
 each with scripted buttons, all 279 match ares in every frame's picture and in the sound as one
-stream, with the check's build of the port reading the buttons where ares does (entry 30). Where
-the port does what ares doesn't, or ares and another source disagree, it is listed here.
+stream, with the check's build of the port reading the buttons where ares does (entry 30, Decided
+below). Where the port does what ares doesn't, or ares and another source disagree, it is listed here.
 
 The sources: the **WSdev wiki** (ws.nesdev.org: Boot_ROM, ROM_header, SoC, Display/IO_Ports), and
 **ares**'s code.
+
+### Decided
+
+Jake, 2026-12-10: the hardware's behaviour, and the least input lag. A console has no frames for its
+buttons: the game reads them when it reads the keypad port, so where ares reads them (at a frame's
+end, inside an instruction) isn't the hardware's either. The core reads them at the start of each
+run, the soonest it has them, and ends each run as vblank begins, where games read them (entry 30).
+Neither changes how the machine runs.
 
 ### Where the port isn't ares
 
@@ -173,19 +181,24 @@ The sources: the **WSdev wiki** (ws.nesdev.org: Boot_ROM, ROM_header, SoC, Displ
     ports other than these, and the boot ROM's stub at RAM 0x0400 (the work RAM stays as power on
     leaves it, all 0). The Pocket Challenge V2 gets the mono hand-over. The check against ares gives
     ares this same start, through its own port handlers.
-30. **Where a frame ends.** ares stops a frame inside the catch-up after the CPU's step in which the
-    display ends it, and does the rest (the display's next line, the sound's and the serial port's
-    turns, the rest of the CPU's instruction or of the interrupt it was taking) at the start of the
-    next one, after reading the buttons. arqPCKT finishes the instruction (or the interrupt, then
-    goes on with the next instruction at the next frame without polling again, as ares does) and
-    the catch-up, then stops, and reads the buttons at the start of the next frame. The work and its
-    order are the same; the samples made in that tail, one to three, come a frame earlier, and an
-    instruction that reads the keypad in that tail sees the earlier buttons, so a change in the
-    buttons is seen at most the rest of one instruction later than in ares. With the scripted
-    buttons that changed what 19 of the 279 games did; a build of the port that reads the buttons
-    where ares does (in the check only) matches ares on all 279. Matching ares in the core would take
-    each frame's buttons a frame early (a frame more lag) or a CPU that can stop mid-instruction;
-    until Jake decides, the core reads them at the frame's start.
+30. **Where a run ends, and when the buttons are read.** ares's run ends at the frame's end, after
+    vblank, inside the catch-up after the CPU's step in which the display gets there; it reads the
+    buttons there, and does the rest (the display's next line, the sound's and the serial port's
+    turns, the rest of the CPU's instruction or of the interrupt it was taking) in the next run.
+    Games mostly read the buttons in vblank, so a press shows in the picture after next. arqPCKT's
+    run ends when the display has drawn the picture's 144 lines, at line 144 as vblank begins, and
+    shows the picture there: the same picture, a frame sooner, with the next run's buttons in before
+    vblank. It finishes the instruction (or the interrupt, then goes on with the instruction in the
+    next run without polling again, as ares does) and the catch-up, then stops, and reads the
+    buttons at the start of the next run. The machine runs the same; only when the buttons change
+    differs. The check against ares has its build of the port read the buttons at the frame's end,
+    inside the instruction, where ares does, and then matches it on all 279 games. Read at the run's
+    start, a press over the sets (one more, on top of the scripted ones) showed a frame sooner than
+    with runs ending at the frame's end in 74 of the 101 games where it showed within 40 frames
+    either way, on the same frame in 23, and later in 4 (runs the earlier presses had already sent
+    different ways). With runs ending at the frame's end and the buttons read at their start, 19 of
+    the 279 games had differed from ares: an instruction that read the keypad in the frame's last
+    tail saw the earlier buttons.
 31. **The real-time clock's calendar.** ares looks the month's length up by the month's BCD value
     (so each month gets the next one's length, and from October it reads past its table), and
     takes a leap year from the BCD year's low two bits (missing 12, 16 and the like, counting 10, 14
@@ -193,8 +206,8 @@ The sources: the **WSdev wiki** (ws.nesdev.org: Boot_ROM, ROM_header, SoC, Displ
     31 days, and a year divisible by 4 is a leap year (the chip's years are 2000-2099). The S-3511A
     datasheet would settle what the chip does with a month that isn't one; not read yet.
 32. **Frames that never end.** With LCD_VTOTAL 255, ares's frame never ends (its line counter is 8
-    bits, and the frame ends at 256 lines), so its run never returns. The port stops after 500
-    lines' time and returns with no new picture.
+    bits, and the frame ends at 256 lines), so its run never returns. The port's run ends at each
+    line 144, every 256 lines, with no new picture once one has been shown since the frame began.
 33. **Interframe blending**, on by default in ares (a picture's setting there), isn't in the core.
 34. **The Volume button** is on Select. ares's own frontend leaves it off.
 35. **Not saved yet**: the console's EEPROM (owner name and settings), and a WonderWitch cartridge's

@@ -200,7 +200,7 @@ void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
 }
 
 // A state: "PCKT", its version, the system, the frame count and the sound's carry, then the machine's
-enum { STATE_VERSION = 3, STATE_SIZE = 4 + 4 + 4 + 8 + 8 };
+enum { STATE_VERSION = 4, STATE_SIZE = 4 + 4 + 4 + 8 + 8 };
 
 size_t pcktStateSize(const struct Pckt* p) {
 	return STATE_SIZE + (isWonderSwan(p->system) ? wsStateSize() : 0);

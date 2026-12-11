@@ -476,7 +476,7 @@ static void cpuWriteIO(uint8_t port, uint8_t data) {
 		break;
 	case 0x62: // WSC_SYSTEM: bit 0 turns the console off; ares's run ends there, and its frontend goes on
 		if (data & 1) {
-			ws.exited = true;
+			ws.runEnd = true;
 		}
 		break;
 	case 0xa0: // HW_FLAGS: once set, bit 0 stays set (the boot ROM locked out)
@@ -583,19 +583,42 @@ static void serialWriteIO(uint8_t port, uint8_t data) {
 	}
 }
 
-// The frame's end, from the display: the picture in its colours, the next one begun on the screen's fill
-// (white on the mono SoC, black on the Color's), and every clock lowered as ares's scheduler does
+// The picture, in its colours, from the lines the display drew
 
-void wsFrame(void) {
+static void showPicture(void) {
 	for (unsigned i = 0; i < WS_WIDTH * WS_HEIGHT; i++) {
 		ws.picture[i] = ws.colors[ws.m.lines[i] & 0xfff];
 	}
+	ws.newPicture = true;
+}
+
+// Not ares's: where a run ends. ares's run ends at the frame's end, after vblank, and reads the buttons
+// there; games read them in vblank, so what they do with them is drawn in the next frame and shown at
+// its end. This run ends when the display has drawn the picture's 144 lines, at line 144 as vblank
+// begins: the picture is shown a frame sooner, and the next run's buttons are in before vblank. The
+// machine runs the same either way (docs/OPEN.md 30). In a frame that never ends no picture is shown,
+// and the clocks are lowered here instead.
+
+void wsLinesDone(void) {
+	if (ws.m.framed) {
+		showPicture();
+		ws.m.framed = 0;
+	} else {
+		reduce();
+	}
+	ws.runEnd = true;
+}
+
+// The frame's end, from the display: the next picture begun on the screen's fill (white on the mono
+// SoC, black on the Color's), and every clock lowered as ares's scheduler does
+
+void wsFrame(void) {
 	uint16_t const fill = ws.soc == WS_ASWAN ? 0xfff : 0;
 	for (unsigned i = 0; i < WS_WIDTH * WS_HEIGHT; i++) {
 		ws.m.lines[i] = fill;
 	}
 	reduce();
-	ws.frameDone = true;
+	ws.m.framed = 1;
 }
 
 bool wsRunFrame(uint16_t buttons) {
@@ -607,30 +630,24 @@ bool wsRunFrame(uint16_t buttons) {
 	}
 	ws.m.ran = 1;
 	ws.soundFrames = 0;
-	ws.frameDone = false;
-	ws.exited = false;
-	// With 256 lines (LCD_VTOTAL 255) the line counter wraps before the frame's end, and ares's run never
-	// returns; this one ends after 500 lines' time, within the sound buffer
-	uint64_t const start = ws.m.clock[WS_CPU];
-	uint64_t const limit = (uint64_t) 500 * 256 * ws.scalar[WS_CPU];
-	while (!ws.frameDone && !ws.exited) {
-		// ares's CPU polls for interrupts, then runs an instruction. A frame that ends while an interrupt
-		// is taken stops there, and the next one goes on with the instruction, without polling again.
+	ws.runEnd = false;
+	ws.newPicture = false;
+	// The line counter is 8 bits and counts every 256 clocks, and the CPU's time goes on even halted, so
+	// line 144 comes within 256 lines, within the sound buffer, even in a frame that never ends
+	while (!ws.runEnd) {
+		// ares's CPU polls for interrupts, then runs an instruction. A run that ends while an interrupt is
+		// taken stops there, and the next one goes on with the instruction, without polling again.
 		if (!ws.m.polled) {
 			cpuPoll();
-			if (ws.frameDone || ws.exited) {
+			if (ws.runEnd) {
 				ws.m.polled = 1;
 				break;
 			}
 		}
 		ws.m.polled = 0;
 		v30Instruction();
-		if (!ws.frameDone && ws.m.clock[WS_CPU] - start > limit) {
-			reduce();
-			break;
-		}
 	}
-	return ws.frameDone;
+	return ws.newPicture;
 }
 
 // Loading and power
@@ -839,6 +856,7 @@ void wsPower(void) {
 	ws.m.mode = 0;
 	ws.m.ran = 0;
 	ws.m.polled = 0;
+	ws.m.framed = 1;
 	if (!ws.boot) {
 		handOver();
 	}
@@ -1011,7 +1029,8 @@ bool wsStateLoad(const uint8_t* data, size_t size) {
 	if (ws.m.cart.karnak.adpcmStepIndex < 0 || ws.m.cart.karnak.adpcmStepIndex > 15) {
 		ws.m.cart.karnak.adpcmStepIndex = 0;
 	}
-	ws.frameDone = false;
+	ws.runEnd = false;
+	ws.newPicture = false;
 	updateNext();
 	return true;
 }

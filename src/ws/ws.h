@@ -171,7 +171,8 @@ struct WsMachine {
 	uint16_t buttons; // as last polled
 	uint8_t xHold, leftLatch, rightLatch;
 	uint8_t ran;    // a frame has run since power on
-	uint8_t polled; // the last frame ended while an interrupt was taken: the next starts with the instruction
+	uint8_t polled; // the last run ended while an interrupt was taken: the next starts with the instruction
+	uint8_t framed; // a frame has begun since the picture was last shown
 	uint8_t mode; // DISP_MODE's top 3 bits
 	struct WsPpu ppu;
 	struct WsApu apu;
@@ -213,8 +214,8 @@ struct Ws {
 	uint32_t picture[WS_WIDTH * WS_HEIGHT];
 	int16_t sound[2 * WS_SOUND_MAX];
 	unsigned soundFrames;
-	bool frameDone; // the display finished a frame
-	bool exited;    // the Color's power-off port written: ares's run ends there (its frontend goes on)
+	bool runEnd;     // the run ends after this instruction: the picture's lines drawn, or the power-off port
+	bool newPicture; // ws.picture is new in this run
 	uint32_t colors[4096];
 };
 
@@ -225,9 +226,10 @@ extern struct Ws ws;
 bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize);
 void wsUnload(void);
 void wsPower(void);
-// Runs to the end of a frame (ares's display reaching it), the buttons polled first, as ares polls them
-// between frames (not before the first). True when the frame ended and ws.picture is new; false when the
-// run ended early (the power-off port, or a frame that never ends: line counts past 255).
+// Runs until the display has drawn the picture's 144 lines (at line 144, where vblank begins), the
+// buttons polled first (not before the first run). True when ws.picture is new; false when the run ended
+// early (the Color's power-off port: ares's run ends there, and its frontend goes on) or no frame has
+// begun since the last picture (a frame that never ends: line counts past 255).
 bool wsRunFrame(uint16_t buttons);
 
 // The cartridge's save memory, as a save file holds it: its SRAM or EEPROM, then its clock's 18 bytes
@@ -251,6 +253,7 @@ void wsIrqLevel(unsigned irq, bool value);
 uint8_t wsBusRead(uint32_t address);
 uint8_t wsIramRead(uint16_t address);
 bool wsColor(void);
+void wsLinesDone(void);
 void wsFrame(void);
 
 void wsPpuPower(void);

@@ -266,6 +266,9 @@ static bool timerStep(struct WsTimer* t) {
 void wsPpuRun(void) {
 	if (P.started) {
 		P.vcounter++;
+		if (P.vcounter == 144) {
+			wsLinesDone();
+		}
 		unsigned const lines = P.vtotal + 1u > 144 ? P.vtotal + 1u : 144;
 		if (P.vcounter >= lines) {
 			P.vcounter = 0;
