@@ -152,10 +152,9 @@ before every instruction. That check builds the port with the V30MZ as first por
 41a78da), whose clocks are ares's; the core as it is now takes NEC's clocks where they differ (the
 V30MZ's Decided list above), so its timing differs from ares's by design. Over the No-Intro
 WonderSwan and WonderSwan Color sets and MAME's Pocket Challenge V2 list (279 games), 3,000 frames
-each with scripted buttons: 258 match ares in every frame's picture and in the sound; 2 keep time on
-the cartridge's clock, which ares sets from the wall clock; 19 differ, all but one only after the
-random buttons start, and are being looked into. Where the port does what ares doesn't, or ares and
-another source disagree, it is listed here.
+each with scripted buttons, all 279 match ares in every frame's picture and in the sound as one
+stream, with the check's build of the port reading the buttons where ares does (entry 30). Where
+the port does what ares doesn't, or ares and another source disagree, it is listed here.
 
 The sources: the **WSdev wiki** (ws.nesdev.org: Boot_ROM, ROM_header, SoC, Display/IO_Ports), and
 **ares**'s code.
@@ -176,11 +175,17 @@ The sources: the **WSdev wiki** (ws.nesdev.org: Boot_ROM, ROM_header, SoC, Displ
     ares this same start, through its own port handlers.
 30. **Where a frame ends.** ares stops a frame inside the catch-up after the CPU's step in which the
     display ends it, and does the rest (the display's next line, the sound's and the serial port's
-    turns, the rest of the CPU's instruction) at the start of the next one, after reading the
-    buttons. arqPCKT finishes the instruction and the catch-up, then stops, and reads the buttons at
-    the start of the next frame. The work and its order are the same; the samples made in that
-    tail, usually one, come a frame earlier, and an instruction that reads the keypad in that tail
-    sees the earlier buttons. The pictures and the sound, as one stream, are the same as ares's.
+    turns, the rest of the CPU's instruction or of the interrupt it was taking) at the start of the
+    next one, after reading the buttons. arqPCKT finishes the instruction (or the interrupt, then
+    goes on with the next instruction at the next frame without polling again, as ares does) and
+    the catch-up, then stops, and reads the buttons at the start of the next frame. The work and its
+    order are the same; the samples made in that tail, one to three, come a frame earlier, and an
+    instruction that reads the keypad in that tail sees the earlier buttons, so a change in the
+    buttons is seen at most the rest of one instruction later than in ares. With the scripted
+    buttons that changed what 19 of the 279 games did; a build of the port that reads the buttons
+    where ares does (in the check only) matches ares on all 279. Matching ares in the core would take
+    each frame's buttons a frame early (a frame more lag) or a CPU that can stop mid-instruction;
+    until Jake decides, the core reads them at the frame's start.
 31. **The real-time clock's calendar.** ares looks the month's length up by the month's BCD value
     (so each month gets the next one's length, and from October it reads past its table), and
     takes a leap year from the BCD year's low two bits (missing 12, 16 and the like, counting 10, 14

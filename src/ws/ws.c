@@ -614,7 +614,16 @@ bool wsRunFrame(uint16_t buttons) {
 	uint64_t const start = ws.m.clock[WS_CPU];
 	uint64_t const limit = (uint64_t) 500 * 256 * ws.scalar[WS_CPU];
 	while (!ws.frameDone && !ws.exited) {
-		cpuPoll();
+		// ares's CPU polls for interrupts, then runs an instruction. A frame that ends while an interrupt
+		// is taken stops there, and the next one goes on with the instruction, without polling again.
+		if (!ws.m.polled) {
+			cpuPoll();
+			if (ws.frameDone || ws.exited) {
+				ws.m.polled = 1;
+				break;
+			}
+		}
+		ws.m.polled = 0;
 		v30Instruction();
 		if (!ws.frameDone && ws.m.clock[WS_CPU] - start > limit) {
 			reduce();
@@ -829,6 +838,7 @@ void wsPower(void) {
 	mapPorts(DEV_SYSTEM, 0xba, 0xbe);
 	ws.m.mode = 0;
 	ws.m.ran = 0;
+	ws.m.polled = 0;
 	if (!ws.boot) {
 		handOver();
 	}

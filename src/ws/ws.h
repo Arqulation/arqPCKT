@@ -169,7 +169,9 @@ struct WsMachine {
 	} dma;
 	uint8_t keypadMatrix, keypadLastPolled;
 	uint16_t buttons; // as last polled
-	uint8_t xHold, leftLatch, rightLatch, ran; // ran: a frame has run since power on
+	uint8_t xHold, leftLatch, rightLatch;
+	uint8_t ran;    // a frame has run since power on
+	uint8_t polled; // the last frame ended while an interrupt was taken: the next starts with the instruction
 	uint8_t mode; // DISP_MODE's top 3 bits
 	struct WsPpu ppu;
 	struct WsApu apu;
