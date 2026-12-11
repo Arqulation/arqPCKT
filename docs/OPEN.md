@@ -222,3 +222,92 @@ Neither changes how the machine runs.
 38. **SND_HYPER_CHAN_CTRL (0x6B) bit 4**: ares checks it in the read, where it can't be set, to reset
     the Hyper Voice channel, so the reset never happens; writing the bit does nothing either. The
     port leaves the dead check out. What writing bit 4 does on hardware is unknown here.
+
+## The TLCS-900/H (Arqulators `cpu/tlcs900`, ported from ares)
+
+`cpu/tlcs900` is ares's TLCS-900/H (ares-emu/ares 0aafd85, `ares/component/processor/tlcs900h`) in
+C, for the Neo Geo Pocket and Pocket Color. It is checked against ares itself, built out of tree and
+run in the same fuzzing machine (Arqulators' `tests/tlcs900fuzz.c`): over eight seeds of a million
+instructions, on x86-64 and on AArch64, every register, memory access and clock is the same.
+
+The source: **Toshiba**'s TLCS-900/H CPU manual (CPU900H, 2001-03-16): Appendix A's page for each
+instruction, Appendix B's instruction lists (states and flags), Appendix C's code maps. Arqulators'
+`tests/tlcs900test.c` checks each clock and flag against it, and each entry below at the core's, so
+a change to the core shows.
+
+Clocks are 2 a state (Toshiba: 1 state is 100 ns at 20 MHz). They are counted from an instruction's
+start to the next one's, the 4-byte queue full before it, on a 16-bit bus whose every access takes 1
+state, as ares's Neo Geo Pocket bus has it with no waits; a branch's count takes in the first fetch
+where it lands.
+
+The core does what ares does in each entry below until Jake decides. The V30MZ's rule (Decided
+above: NEC's manual and the chip over ares) would have it follow Toshiba in all of them but 49,
+where what Toshiba means is itself the question.
+
+### Where the tests agree with the core
+
+- **Clocks**: 427 of the 465 forms and counts timed (every form in Appendix B, both counts of those
+  that branch, the addressing modes, the shifts by 4, 8 and 16), all but entries 39-45.
+- **Flags and results**: ADD ADC SUB SBC AND XOR OR CP (every byte pair, words and longs on edge and
+  random values), INC and DEC (registers and memory), NEG, CPL, DAA after an addition, the eight
+  rotates and shifts by #4 and by A, BIT, RES, SET, CHG, LDCF, ANDCF, ORCF, XORCF, STCF by #4, BS1F,
+  BS1B, RCF, SCF, CCF, ZCF, CPI, CPD, LDI, LDD, LDIR, MUL, MULS, the divides' results, MULA, RLD,
+  RRD, MINC, and the instructions Toshiba gives no flag changes: all but entries 46-51. Toshiba's
+  undefined flags (H in a long's arithmetic, V in a long's logic and shifts, S and V after BIT and
+  TSET, H after CCF and ZCF) aren't checked; the core gives 0 for them.
+
+Where Toshiba says nothing, the core does what ares does: the codes Appendix C leaves blank
+(undefined) and its two dummy codes, 01 and 04 ("do not use"), take the interrupt at vector
+0xFFFF08, as SWI 2; a divide's register after V is set; a byte's BIT, LDCF and the like by a bit
+number of 8 to 15.
+
+### Clocks
+
+39. **Instructions of 5 or 6 bytes**: LD R,#32 (Toshiba 10, the core 12), LD r,#32 (12, 14), LDAR
+    (14, 16), the eight r,#32 operations (12, 14), LDX (16, 18). The queue holds 4 bytes; the core,
+    as ares, fetches the rest from the emptied queue before the instruction's own clocks start, 2
+    clocks a word, where Toshiba's counts have them fetched as it runs. Instructions of 4 bytes or
+    fewer agree.
+40. **Block repeats**: LDIR and LDDR, 7n + 1 states for n transfers (14n + 2 clocks); the core 18n +
+    2, each transfer's 14 with its read and write on top, where Toshiba's 7 states take them in.
+    CPIR, 6n + 1 (12n + 2); the core 16n + 2. CPDR the same; the core 16n + 4 (ares waits 2 more
+    before it). LDI, LDD, CPI and CPD agree.
+41. **Calls and returns**, each 2 clocks over Toshiba: CALL #16 (18, 20), CALL #24 (20, 22), CALR
+    (20, 22), CALL cc,mem taken (24, 26), RET (18, 20), RET cc taken (24, 26), RETD (22, 24), RETI
+    (24, 26). PUSH and POP of a long and the jumps agree, so the 2 is neither the stack's long
+    access nor the fetch where it lands.
+42. **JP #24**: Toshiba 12 (6 states); the core 10, as JP #16 (ares waits 8 for both).
+43. **POP r of a long**: Toshiba 14, the core 16 (bytes and words agree). **STCF A,(mem)**: Toshiba
+    14, the core 16 (STCF #3,(mem) agrees). **MULA**: Toshiba 38, the core 42.
+44. **Interrupts**: Toshiba 18 states (36 clocks) for an interrupt taken (push PC, push SR, set IFF
+    and INTNEST, jump through the vector), and 19 (38) for SWI. The core waits 34, then pushes PC
+    and SR (6), reads the vector (4) and fetches where it lands (2): 46 for both. As with the
+    V30MZ's (entry 9), the question is what Toshiba's count takes in.
+45. **Micro DMA, a long's transfer**: Toshiba 12 states (24 clocks); the core 20 (6, 2, the read's
+    4, 4, the write's 4). Bytes and words (16) and the counter mode (10) agree.
+
+### Behaviour
+
+46. **TSET**: Toshiba sets Z to the bit inverted, as BIT does ("Z ← not r<#4>"); the core, as ares,
+    to the bit itself. Every case differs.
+47. **DIV and DIVS's V**: Toshiba sets V for a divisor of 0 or a quotient too wide for the result's
+    half. The core, as ares: DIV sets it only for a divisor of 0 (a quotient that doesn't fit is cut
+    to the half, with V 0); DIVS for a divisor of 0 or a remainder below 0 (so -7 ÷ 2 sets it), and
+    not for a quotient that doesn't fit.
+48. **STCF A,r and STCF A,(mem)**: Toshiba takes the bit's number from A's low 4 bits, and a byte's
+    8 to 15 leave it as it is. The core, as ares, takes A's low 6 bits and stores nothing when
+    that's past the operand: with A 0x13, Toshiba stores bit 3, the core nothing. LDCF, ANDCF, ORCF
+    and XORCF by A take the low 4 bits, as Toshiba.
+49. **DAA's H after a subtraction**: Toshiba: "1 is set if a carry from bit 3 to bit 4 occurs as a
+    result of the operation". Its table adjusts after a subtraction by adding FA or 9A, which
+    carries from bit 3 for a low digit of 6 to F; the core, as ares, sets H when bit 4 changes, a
+    borrow, which is 0 there (half of the subtraction rows' cases). Toshiba may mean the borrow;
+    unknown on hardware. After an addition the two agree.
+50. **MDEC1, MDEC2 and MDEC4**: Toshiba: if r mod # is 0, r + (# - k), else r - k (# the power of
+    two, k 1, 2 or 4). The core, as ares, wraps when r mod # is # - k instead: from the buffer's
+    start it steps out below it, and from its last element it jumps past its end. MINC agrees
+    (registers that are multiples of k; Toshiba's definition reaches the others too, untested).
+51. **LDC to DMAM3 in bytes (control register 0x2E)**: Toshiba's map has DMAM0-3 at 0x22, 0x26, 0x2A
+    and 0x2E, each mode/counter register's byte +2. ares takes 0x2E as DMAM3's byte +3, which
+    nothing uses, so a byte's LDC can neither set nor read micro DMA channel 3's mode. 0x22, 0x26
+    and 0x2A, and words and longs, agree.

@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pckt.h"
+#include "ngp/ngp.h"
 #include "ws/ws.h"
 
 #include <stdlib.h>
@@ -39,11 +40,20 @@ _Static_assert(SAME(PCKT_WS_Y1, WS_Y1) && SAME(PCKT_WS_X4, WS_X4) && SAME(PCKT_W
 _Static_assert(SAME(PCKT_PC2_UP, PC2_UP) && SAME(PCKT_PC2_RIGHT, PC2_RIGHT) && SAME(PCKT_PC2_PASS, PC2_PASS) &&
 	SAME(PCKT_PC2_CIRCLE, PC2_CIRCLE) && SAME(PCKT_PC2_CLEAR, PC2_CLEAR) && SAME(PCKT_PC2_VIEW, PC2_VIEW) &&
 	SAME(PCKT_PC2_ESCAPE, PC2_ESCAPE), "pckt.h's Pocket Challenge V2 buttons are ws.h's");
+_Static_assert(SAME(PCKT_NGP_UP, NGP_UP) && SAME(PCKT_NGP_DOWN, NGP_DOWN) && SAME(PCKT_NGP_LEFT, NGP_LEFT) &&
+	SAME(PCKT_NGP_RIGHT, NGP_RIGHT) && SAME(PCKT_NGP_A, NGP_A) && SAME(PCKT_NGP_B, NGP_B) &&
+	SAME(PCKT_NGP_OPTION, NGP_OPTION) && SAME(PCKT_NGP_POWER, NGP_POWER), "pckt.h's Neo Geo Pocket buttons are ngp.h's");
 #undef SAME
 _Static_assert(WS_SOUND_MAX <= PCKT_SOUND_FRAMES, "a WonderSwan frame's sound fits");
+_Static_assert(NGP_SOUND_MAX <= PCKT_SOUND_FRAMES, "a Neo Geo Pocket frame's sound fits");
+_Static_assert(NGP_WIDTH <= PCKT_MAX_WIDTH && NGP_HEIGHT <= PCKT_MAX_HEIGHT, "a Neo Geo Pocket's picture fits");
 
 static bool isWonderSwan(enum PcktSystem system) {
 	return system == PCKT_WONDERSWAN || system == PCKT_WONDERSWAN_COLOR || system == PCKT_POCKET_CHALLENGE_V2;
+}
+
+static bool isNeoGeoPocket(enum PcktSystem system) {
+	return system == PCKT_NEOGEO_POCKET || system == PCKT_NEOGEO_POCKET_COLOR;
 }
 
 const struct PcktSystemInfo* pcktSystemInfo(enum PcktSystem system) {
@@ -100,6 +110,9 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 			: system == PCKT_WONDERSWAN_COLOR ? WS_WONDERSWAN_COLOR : WS_POCKET_CHALLENGE_V2;
 		ok = wsLoad(model, rom, romSize, NULL, 0);
 	}
+	if (ok && isNeoGeoPocket(system)) {
+		ok = ngpLoad(system == PCKT_NEOGEO_POCKET ? NGP_MONO : NGP_COLOR, rom, romSize, p->bios[0], p->biosSize[0]);
+	}
 	if (!ok) {
 		pcktUnload(p);
 		return false;
@@ -111,6 +124,9 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 void pcktUnload(struct Pckt* p) {
 	if (isWonderSwan(p->system)) {
 		wsUnload();
+	}
+	if (isNeoGeoPocket(p->system)) {
+		ngpUnload();
 	}
 	free(p->rom);
 	free(p->bios[0]);
@@ -128,6 +144,9 @@ void pcktReset(struct Pckt* p) {
 		// ares's reset is a power cycle
 		wsPower();
 		p->rotation = ws.m.ppu.rotation;
+	}
+	if (isNeoGeoPocket(p->system)) {
+		ngpPower(); // ares's reset is a power cycle
 	}
 }
 
@@ -156,9 +175,21 @@ static void wonderSwanFrame(struct Pckt* p) {
 	p->frame++;
 }
 
+static void neoGeoPocketFrame(struct Pckt* p) {
+	ngpRunFrame(p->buttons);
+	memcpy(p->picture, ngp.picture, sizeof ngp.picture);
+	p->soundFrames = ngp.soundFrames;
+	memcpy(p->sound, ngp.sound, ngp.soundFrames * 2 * sizeof *p->sound);
+	p->frame++;
+}
+
 void pcktRunFrame(struct Pckt* p) {
 	if (isWonderSwan(p->system)) {
 		wonderSwanFrame(p);
+		return;
+	}
+	if (isNeoGeoPocket(p->system)) {
+		neoGeoPocketFrame(p);
 		return;
 	}
 	// No system runs yet: a black screen and silence, as long as a frame lasts
@@ -172,6 +203,17 @@ void pcktRunFrame(struct Pckt* p) {
 
 void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
 	*size = 0;
+	if (isNeoGeoPocket(p->system)) {
+		if (which == PCKT_MEMORY_SAVE) {
+			*size = ngpSaveSize();
+			return ngp.rom;
+		}
+		if (which == PCKT_MEMORY_RAM) {
+			*size = 12 * 1024;
+			return ngp.m.ram;
+		}
+		return NULL;
+	}
 	if (!isWonderSwan(p->system)) {
 		return NULL;
 	}
@@ -203,7 +245,7 @@ void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
 enum { STATE_VERSION = 4, STATE_SIZE = 4 + 4 + 4 + 8 + 8 };
 
 size_t pcktStateSize(const struct Pckt* p) {
-	return STATE_SIZE + (isWonderSwan(p->system) ? wsStateSize() : 0);
+	return STATE_SIZE + (isWonderSwan(p->system) ? wsStateSize() : isNeoGeoPocket(p->system) ? ngpStateSize() : 0);
 }
 
 static void put32(uint8_t* at, uint32_t v) {
@@ -226,6 +268,9 @@ void pcktSave(const struct Pckt* p, uint8_t* data) {
 	if (isWonderSwan(p->system)) {
 		wsStateSave(data + STATE_SIZE);
 	}
+	if (isNeoGeoPocket(p->system)) {
+		ngpStateSave(data + STATE_SIZE);
+	}
 }
 
 bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
@@ -238,6 +283,9 @@ bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
 			return false;
 		}
 		p->rotation = ws.m.ppu.rotation;
+	}
+	if (isNeoGeoPocket(p->system) && !ngpStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
+		return false;
 	}
 	double carry;
 	memcpy(&carry, data + 20, 8);

@@ -121,6 +121,8 @@ void retro_reset(void) {
 // Y pad on the shoulders (Y1 L, Y2 L2, Y3 R, Y4 R2), B and A on the bottom and right face buttons, Start;
 // and the sound button, which ares leaves off, on Select. The Pocket Challenge V2's arrows on the d-pad,
 // Circle, Clear and Pass on the bottom, right and left face buttons, View on Start, Escape on Select.
+// The Neo Geo Pocket's stick on the d-pad, A and B (left and right on the console) on the bottom and right
+// face buttons, as the WonderSwan's B and A, Option on Start, and Power on Select.
 struct Button {
 	unsigned id;
 	uint16_t bit;
@@ -154,6 +156,17 @@ static const struct Button pocketChallengeButtons[] = {
 	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_PC2_ESCAPE, "Escape" },
 };
 
+static const struct Button neoGeoPocketButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PCKT_NGP_UP, "Up" },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, PCKT_NGP_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, PCKT_NGP_LEFT, "Left" },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, PCKT_NGP_RIGHT, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_NGP_A, "A" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_NGP_B, "B" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, PCKT_NGP_OPTION, "Option" },
+	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_NGP_POWER, "Power" },
+};
+
 static const struct Button* buttons;
 static size_t buttonCount;
 
@@ -166,6 +179,9 @@ static void setButtons(enum PcktSystem system) {
 	} else if (system == PCKT_POCKET_CHALLENGE_V2) {
 		buttons = pocketChallengeButtons;
 		buttonCount = sizeof pocketChallengeButtons / sizeof *pocketChallengeButtons;
+	} else if (system == PCKT_NEOGEO_POCKET || system == PCKT_NEOGEO_POCKET_COLOR) {
+		buttons = neoGeoPocketButtons;
+		buttonCount = sizeof neoGeoPocketButtons / sizeof *neoGeoPocketButtons;
 	}
 	struct retro_input_descriptor descriptors[16];
 	size_t n = 0;

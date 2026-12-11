@@ -10,7 +10,7 @@
 // arqPCKT's machines: the small handhelds, one at a time, picked by the game's file. Each system is
 // ported to C from ares (the WonderSwans and Neo Geo Pockets) or written from its documents (the rest);
 // until its port lands, a system loads its game and BIOS and shows a black screen. The WonderSwans' port
-// is src/ws.
+// is src/ws, the Neo Geo Pockets' src/ngp.
 
 enum PcktSystem {
 	PCKT_WONDERSWAN,
@@ -48,12 +48,13 @@ enum PcktSystem pcktSystemFor(const char* extension);
 
 #define PCKT_MAX_WIDTH 224
 #define PCKT_MAX_HEIGHT 160
-#define PCKT_SOUND_FRAMES 1024 // the most one frame makes (48000 / 59.7 is 804; a WonderSwan's, 1000)
+#define PCKT_SOUND_FRAMES 2048 // the most one frame makes (48000 / 59.7 is 804; a WonderSwan's, 1000; a Neo
+                               // Geo Pocket's, 1030 with its longest frame)
 
 // The buttons, as bits of Pckt.buttons. The WonderSwan's: the pad on the left X1-X4 (up, right, down,
 // left as a horizontal game holds it), the one above it Y1-Y4, A, B, Start and the sound button; when a
 // game turns the screen upright, the console reads the Y pad as X and the X as Y (ares's keypad), so the
-// X pad still steers. The Pocket Challenge V2's are its own.
+// X pad still steers. The Pocket Challenge V2's and the Neo Geo Pockets' are their own.
 enum {
 	PCKT_WS_Y1 = 1 << 0, PCKT_WS_Y2 = 1 << 1, PCKT_WS_Y3 = 1 << 2, PCKT_WS_Y4 = 1 << 3,
 	PCKT_WS_X1 = 1 << 4, PCKT_WS_X2 = 1 << 5, PCKT_WS_X3 = 1 << 6, PCKT_WS_X4 = 1 << 7,
@@ -61,11 +62,13 @@ enum {
 	PCKT_PC2_UP = 1 << 0, PCKT_PC2_DOWN = 1 << 1, PCKT_PC2_LEFT = 1 << 2, PCKT_PC2_RIGHT = 1 << 3,
 	PCKT_PC2_PASS = 1 << 4, PCKT_PC2_CIRCLE = 1 << 5, PCKT_PC2_CLEAR = 1 << 6, PCKT_PC2_VIEW = 1 << 7,
 	PCKT_PC2_ESCAPE = 1 << 8,
+	PCKT_NGP_UP = 1 << 0, PCKT_NGP_DOWN = 1 << 1, PCKT_NGP_LEFT = 1 << 2, PCKT_NGP_RIGHT = 1 << 3,
+	PCKT_NGP_A = 1 << 4, PCKT_NGP_B = 1 << 5, PCKT_NGP_OPTION = 1 << 6, PCKT_NGP_POWER = 1 << 7,
 };
 
 // The memories a frontend keeps or looks into
 enum PcktMemory {
-	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM
+	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM, or its flash (all of it)
 	PCKT_MEMORY_CLOCK, // the cartridge clock's registers and the time they were saved (pcktSetTime)
 	PCKT_MEMORY_RAM,   // the console's RAM
 };
