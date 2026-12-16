@@ -116,25 +116,44 @@ static bool chipSize(size_t size) {
 	return size == 4 * MIBIT || size == 8 * MIBIT || size == 16 * MIBIT;
 }
 
-bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t romSize, const uint8_t* bios, size_t biosSize) {
+// ares's loader (mia's analyze): a file is put on the smallest cartridge that holds it, one chip of 4, 8 or
+// 16 Mbit or 16 and then 4, 8 or 16, the rest of the chips erased, as a smaller game written to a larger
+// cartridge's flash is. 0 for a file larger than any cartridge.
+static size_t cartridgeSize(size_t size) {
+	static const size_t sizes[] = { 4 * MIBIT, 8 * MIBIT, 16 * MIBIT, 20 * MIBIT, 24 * MIBIT, 32 * MIBIT };
+	for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+		if (size <= sizes[i]) {
+			return sizes[i];
+		}
+	}
+	return 0;
+}
+
+bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t fileSize, const uint8_t* bios, size_t biosSize) {
 	ngpUnload();
+	size_t const romSize = cartridgeSize(fileSize);
 	size_t const first = romSize < 16 * MIBIT ? romSize : 16 * MIBIT;
-	if (biosSize != 0x10000 || !chipSize(first)) {
+	if (biosSize != 0x10000 || fileSize == 0 || !romSize) {
 		return false;
 	}
 	ngp.rom = malloc(romSize);
+	ngp.dump = malloc(romSize);
+	ngp.touched = calloc(romSize / 256 / 8, 1);
 	ngp.bios = malloc(0x10000);
-	if (!ngp.rom || !ngp.bios) {
+	if (!ngp.rom || !ngp.dump || !ngp.touched || !ngp.bios) {
 		ngpUnload();
 		return false;
 	}
-	memcpy(ngp.rom, rom, romSize);
+	memcpy(ngp.rom, rom, fileSize);
+	memset(ngp.rom + fileSize, 0xff, romSize - fileSize);
+	memcpy(ngp.dump, ngp.rom, romSize);
+	ngp.flashChanges = 0;
 	memcpy(ngp.bios, bios, 0x10000);
 	ngp.romSize = romSize;
 
 	memset(&M, 0, sizeof M);
 	M.model = (uint8_t) model;
-	// Cartridge::connect: the first 16 Mbit on chip 0, the rest on chip 1 (if ares knows its size)
+	// Cartridge::connect: the first 16 Mbit on chip 0, the rest on chip 1
 	ngpFlashReset(0, (uint32_t) first);
 	ngpFlashReset(1, chipSize(romSize - first) ? (uint32_t) (romSize - first) : 0);
 	ngp.flash[0] = ngp.rom;
@@ -158,8 +177,10 @@ bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t romSize, const uint
 
 void ngpUnload(void) {
 	free(ngp.rom);
+	free(ngp.dump);
+	free(ngp.touched);
 	free(ngp.bios);
-	ngp.rom = ngp.bios = NULL;
+	ngp.rom = ngp.dump = ngp.touched = ngp.bios = NULL;
 	ngp.flash[0] = ngp.flash[1] = NULL;
 	ngp.romSize = 0;
 }
@@ -184,37 +205,299 @@ void ngpPower(void) {
 	ngp.runEnd = false;
 }
 
-// Saves: the flash as the game left it
+// The flash as it differs from the game as loaded
 
-size_t ngpSaveSize(void) {
-	return ngp.romSize;
+void ngpFlashTouched(size_t offset, size_t length) {
+	if (!length || offset >= ngp.romSize) {
+		return;
+	}
+	size_t const last = (offset + length - 1 < ngp.romSize ? offset + length - 1 : ngp.romSize - 1) >> 8;
+	for (size_t page = offset >> 8; page <= last; page++) {
+		ngp.touched[page >> 3] |= (uint8_t) (1u << (page & 7));
+	}
 }
 
-bool ngpSaveModified(void) {
-	return M.flash[0].modified || M.flash[1].modified;
+static bool touched(size_t page) {
+	return ngp.touched[page >> 3] >> (page & 7) & 1;
 }
 
-// States: the machine, then the flash
+// The ranges of the flash that differ from the dump, in order, none spanning a gap of gap equal bytes or
+// more, none more than most long, none crossing from one chip to the other; each given to found. False
+// when found says stop.
+static bool differences(size_t gap, size_t most, bool (*found)(size_t offset, size_t length, void* with), void* with) {
+	size_t const chip = ngp.romSize < 16 * MIBIT ? ngp.romSize : 16 * MIBIT;
+	size_t start = 0, end = 0; // the range being gathered (end past its last differing byte), none if equal
+	bool open = false;
+	for (size_t page = 0; page < ngp.romSize / 256; page++) {
+		if (!touched(page)) {
+			continue;
+		}
+		for (size_t i = page * 256; i < page * 256 + 256; i++) {
+			if (ngp.rom[i] == ngp.dump[i]) {
+				continue;
+			}
+			if (open && (i - end >= gap || i + 1 - start > most || (start < chip) != (i < chip))) {
+				if (!found(start, end - start, with)) {
+					return false;
+				}
+				open = false;
+			}
+			if (!open) {
+				start = i, open = true;
+			}
+			end = i + 1;
+		}
+	}
+	return !open || found(start, end - start, with);
+}
+
+static void put(uint8_t* at, uint64_t v, unsigned bytes) {
+	for (unsigned i = 0; i < bytes; i++) {
+		at[i] = (uint8_t) (v >> 8 * i);
+	}
+}
+
+static uint64_t get(const uint8_t* at, unsigned bytes) {
+	uint64_t v = 0;
+	for (unsigned i = 0; i < bytes; i++) {
+		v |= (uint64_t) at[i] << 8 * i;
+	}
+	return v;
+}
+
+// Saves: NeoPop's flash file
+
+enum { SAVE_BLOCKS = 32, SAVE_BLOCK_MOST = 0x8000 };
+
+struct SaveWriting {
+	uint8_t* data;  // NULL while counting
+	size_t room, length;
+	unsigned blocks, most; // stops past most blocks
+};
+
+static bool saveBlock(size_t offset, size_t length, void* with) {
+	struct SaveWriting* w = with;
+	size_t const chip = ngp.romSize < 16 * MIBIT ? ngp.romSize : 16 * MIBIT;
+	if (w->data && w->length + 8 + length <= w->room) {
+		uint32_t const address = offset < chip ? 0x200000 + (uint32_t) offset : 0x800000 + (uint32_t) (offset - chip);
+		put(w->data + w->length, address, 4);
+		put(w->data + w->length + 4, length, 4); // (NeoPop's 16 bits and 2 spare, RACE's 32)
+		memcpy(w->data + w->length + 8, ngp.rom + offset, length);
+	}
+	w->length += 8 + length;
+	return ++w->blocks <= w->most;
+}
+
+size_t ngpSaveWrite(uint8_t* data, size_t room) {
+	if (!ngp.rom) {
+		return 0;
+	}
+	// The fewest blocks for the bytes: ranges apart by a page, else by a 64 KiB block, else one each 32 KiB
+	static const size_t gaps[] = { 256, 0x10000, SIZE_MAX };
+	struct SaveWriting w;
+	size_t g = 0;
+	for (;; g++) {
+		w = (struct SaveWriting) { NULL, 0, 8, 0, g < 2 ? SAVE_BLOCKS : UINT32_MAX };
+		if (differences(gaps[g], SAVE_BLOCK_MOST, saveBlock, &w)) {
+			break;
+		}
+	}
+	if (data && w.length <= room) {
+		struct SaveWriting const counted = w;
+		w = (struct SaveWriting) { data, room, 8, 0, UINT32_MAX };
+		differences(gaps[g], SAVE_BLOCK_MOST, saveBlock, &w);
+		put(data, 0x0053, 2);
+		put(data + 2, counted.blocks, 2);
+		put(data + 4, counted.length, 4);
+	}
+	return w.length;
+}
+
+bool ngpSaveRead(const uint8_t* data, size_t size) {
+	if (!ngp.rom || size < 8 || get(data, 2) != 0x0053) {
+		return false;
+	}
+	size_t const chip = ngp.romSize < 16 * MIBIT ? ngp.romSize : 16 * MIBIT;
+	unsigned const blocks = (unsigned) get(data + 2, 2);
+	size_t const length = (size_t) get(data + 4, 4);
+	if (length < 8 || length > size) {
+		return false;
+	}
+	// Checked whole, then put on
+	for (int pass = 0; pass < 2; pass++) {
+		size_t at = 8;
+		for (unsigned b = 0; b < blocks; b++) {
+			if (at + 8 > length) {
+				return false;
+			}
+			uint32_t const address = (uint32_t) get(data + at, 4);
+			size_t bytes = (size_t) get(data + at + 4, 4);
+			if (bytes > length - at - 8) {
+				bytes &= 0xffff; // NeoPop's two spare bytes, if they weren't 0
+			}
+			size_t offset;
+			if (address >= 0x200000 && address < 0x200000 + chip) {
+				offset = address - 0x200000;
+			} else if (address >= 0x800000 && address < 0x800000 + ngp.romSize - chip) {
+				offset = chip + (address - 0x800000);
+			} else {
+				return false;
+			}
+			if (bytes > length - at - 8 || bytes > ngp.romSize - offset) {
+				return false;
+			}
+			if (pass == 1) {
+				memcpy(ngp.rom + offset, data + at + 8, bytes);
+				ngpFlashTouched(offset, bytes);
+			}
+			at += 8 + bytes;
+		}
+	}
+	return true;
+}
+
+// The console's memory: "NGPM", the model, 3 spare, the CPU's 12 KiB of RAM, the Z80's 4, the clock (its
+// counter, then enable, second, minute, hour, weekday, day, month, year) and the time it was saved at, as
+// little-endian numbers
+
+static const uint8_t consoleTag[4] = { 'N', 'G', 'P', 'M' };
+
+void ngpConsoleSave(uint8_t* data, int64_t now) {
+	memset(data, 0, NGP_CONSOLE_SIZE);
+	memcpy(data, consoleTag, 4);
+	data[4] = M.model;
+	uint8_t* at = data + 8;
+	memcpy(at, M.ram, 12 * 1024);
+	at += 12 * 1024;
+	memcpy(at, M.apu.ram, 4 * 1024);
+	at += 4 * 1024;
+	put(at, M.rtc.counter, 4);
+	uint8_t const clock[8] = { M.rtc.enable, M.rtc.second, M.rtc.minute, M.rtc.hour, M.rtc.weekday, M.rtc.day,
+		M.rtc.month, M.rtc.year };
+	memcpy(at + 4, clock, 8);
+	put(at + 12, (uint64_t) now, 8);
+}
+
+bool ngpConsoleLoad(const uint8_t* data, size_t size, int64_t now) {
+	if (!ngp.rom || size != NGP_CONSOLE_SIZE || memcmp(data, consoleTag, 4) || data[4] != M.model) {
+		return false;
+	}
+	const uint8_t* at = data + 8;
+	memcpy(M.ram, at, 12 * 1024);
+	at += 12 * 1024;
+	memcpy(M.apu.ram, at, 4 * 1024);
+	at += 4 * 1024;
+	M.rtc.counter = (uint32_t) get(at, 4) % 6144000u; // (the CPU's clock)
+	M.rtc.enable = at[4] & 1;
+	M.rtc.second = at[5], M.rtc.minute = at[6], M.rtc.hour = at[7], M.rtc.weekday = at[8] % 7;
+	M.rtc.day = at[9], M.rtc.month = at[10], M.rtc.year = at[11];
+	int64_t const saved = (int64_t) get(at + 12, 8);
+	if (now > saved) {
+		ngpRtcRunOn((uint64_t) (now - saved));
+	}
+	return true;
+}
+
+void ngpConsoleClear(void) {
+	memset(M.ram, 0, sizeof M.ram);
+	memset(M.apu.ram, 0, sizeof M.apu.ram);
+	memset(&M.rtc, 0, sizeof M.rtc);
+}
+
+// States: the machine, then the flash's runs: a count, then each run's offset and length (the top bit set
+// for an erased one, whose bytes aren't given) and bytes, then 0s to the room's end
+
+#define RUN_ERASED 0x80000000u
+
+struct StateWriting {
+	uint8_t* data; // the room
+	size_t length;
+	uint32_t runs;
+};
+
+static bool stateRun(size_t offset, size_t length, void* with) {
+	struct StateWriting* w = with;
+	bool erased = true;
+	for (size_t i = 0; i < length && erased; i++) {
+		erased = ngp.rom[offset + i] == 0xff;
+	}
+	size_t const needed = 8 + (erased ? 0 : length);
+	if (w->length + needed > NGP_STATE_FLASH) {
+		return false;
+	}
+	put(w->data + w->length, offset, 4);
+	put(w->data + w->length + 4, length | (erased ? RUN_ERASED : 0), 4);
+	if (!erased) {
+		memcpy(w->data + w->length + 8, ngp.rom + offset, length);
+	}
+	w->length += needed;
+	w->runs++;
+	return true;
+}
 
 size_t ngpStateSize(void) {
-	return sizeof M + ngp.romSize;
+	return sizeof M + NGP_STATE_FLASH;
 }
 
-void ngpStateSave(uint8_t* data) {
+bool ngpStateSave(uint8_t* data) {
 	memcpy(data, &M, sizeof M);
-	memcpy(data + sizeof M, ngp.rom, ngp.romSize);
+	uint8_t* const room = data + sizeof M;
+	memset(room, 0, NGP_STATE_FLASH);
+	struct StateWriting w = { room, 4, 0 };
+	if (!differences(16, SIZE_MAX, stateRun, &w)) {
+		return false;
+	}
+	put(room, w.runs, 4);
+	return true;
+}
+
+// The flash's runs checked, and then (putOn) put on the flash as loaded
+static bool stateFlash(const uint8_t* room, bool putOn) {
+	uint32_t const runs = (uint32_t) get(room, 4);
+	size_t at = 4;
+	if (putOn) {
+		for (size_t page = 0; page < ngp.romSize / 256; page++) {
+			if (touched(page)) {
+				memcpy(ngp.rom + page * 256, ngp.dump + page * 256, 256);
+			}
+		}
+		memset(ngp.touched, 0, ngp.romSize / 256 / 8);
+	}
+	for (uint32_t r = 0; r < runs; r++) {
+		if (at + 8 > NGP_STATE_FLASH) {
+			return false;
+		}
+		size_t const offset = (size_t) get(room + at, 4);
+		uint32_t const word = (uint32_t) get(room + at + 4, 4);
+		size_t const length = word & ~RUN_ERASED;
+		bool const erased = word & RUN_ERASED;
+		at += 8;
+		if (offset >= ngp.romSize || length > ngp.romSize - offset || (!erased && length > NGP_STATE_FLASH - at)) {
+			return false;
+		}
+		if (putOn) {
+			if (erased) {
+				memset(ngp.rom + offset, 0xff, length);
+			} else {
+				memcpy(ngp.rom + offset, room + at, length);
+			}
+			ngpFlashTouched(offset, length);
+		}
+		at += erased ? 0 : length;
+	}
+	return true;
 }
 
 // A crafted state brought into range wherever a field indexes an array or counts a shift; a saved one is
 // left as it was. The flash chips' shapes come from the game, not the state.
 bool ngpStateLoad(const uint8_t* data, size_t size) {
-	if (!ngp.rom || size < ngpStateSize()) {
+	if (!ngp.rom || size < ngpStateSize() || !stateFlash(data + sizeof M, false)) {
 		return false;
 	}
 	struct NgpFlash const flash[2] = { M.flash[0], M.flash[1] };
 	uint8_t const model = M.model;
 	memcpy(&M, data, sizeof M);
-	memcpy(ngp.rom, data + sizeof M, ngp.romSize);
+	stateFlash(data + sizeof M, true);
 	M.model = model;
 	for (unsigned c = 0; c < 2; c++) {
 		struct NgpFlash* f = &M.flash[c];

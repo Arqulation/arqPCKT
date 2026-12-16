@@ -68,7 +68,7 @@ enum {
 
 // The memories a frontend keeps or looks into
 enum PcktMemory {
-	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM, or its flash (all of it)
+	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM (a Neo Geo Pocket's: pcktSaveFile)
 	PCKT_MEMORY_CLOCK, // the cartridge clock's registers and the time they were saved (pcktSetTime)
 	PCKT_MEMORY_RAM,   // the console's RAM
 };
@@ -110,7 +110,31 @@ void pcktSetTime(struct Pckt* p, int64_t now);
 // One of the memories above, or NULL (and size 0) where the game has none
 void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size);
 
+// A save the frontend keeps in a file of its own, of any length, rather than as a memory: a Neo Geo
+// Pocket's flash as it differs from the game, in NeoPop's flash file (RACE's .ngf, Mednafen's .flash).
+// NULL for a system without one. pcktSaveFileWrite gives the file's length, and writes it when room holds
+// it; pcktSaveFileRead puts a file back before the first frame (false, and nothing changed, for a spoilt
+// one); pcktSaveFileChanges counts the game's writes, so a frontend can tell when to write the file.
+const char* pcktSaveFileExtension(const struct Pckt* p);
+size_t pcktSaveFileWrite(const struct Pckt* p, uint8_t* data, size_t room);
+bool pcktSaveFileRead(struct Pckt* p, const uint8_t* data, size_t size);
+uint32_t pcktSaveFileChanges(const struct Pckt* p);
+
+// The console's own memory, which its battery keeps from game to game (a Neo Geo Pocket's RAM and clock):
+// a file for each system, by the name pcktConsoleName gives, NULL (and size 0) for a system without one.
+const char* pcktConsoleName(const struct Pckt* p);
+size_t pcktConsoleSize(const struct Pckt* p);
+// As it is now, at the time pcktSetTime gave
+void pcktConsoleSave(const struct Pckt* p, uint8_t* data);
+// Put back, and the console started again as one switched back on, its clock run on to now. False, and
+// nothing changed, for a spoilt file or another system's.
+bool pcktConsoleLoad(struct Pckt* p, const uint8_t* data, size_t size, int64_t now);
+// The console as one whose battery ran out, started again
+void pcktConsoleClear(struct Pckt* p);
+
 size_t pcktStateSize(const struct Pckt* p);
-void pcktSave(const struct Pckt* p, uint8_t* data);
+// False when the machine can't be held in a state (a Neo Geo Pocket game that wrote more of its flash
+// than a state has room for)
+bool pcktSave(const struct Pckt* p, uint8_t* data);
 // False, and nothing changed, if the state isn't one of this system's.
 bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size);

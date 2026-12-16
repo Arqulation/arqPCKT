@@ -282,7 +282,7 @@ static bool interruptsFire(void) {
 		}
 	} else {
 		tlcsInterrupt(vector);
-		// Not ares's, provisionally (OPEN.md 57): the mask one above the accepted interrupt's level, as the
+		// Not ares's (OPEN.md 57): the mask one above the accepted interrupt's level, as the
 		// TMP95C061 data book has it (3.3); ares took the level of whichever was pending once the entry was done
 		M.cpu.iff = (uint8_t) priority;
 		if (M.cpu.iff != 7) {

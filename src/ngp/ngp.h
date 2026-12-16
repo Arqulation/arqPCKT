@@ -261,8 +261,11 @@ struct Ngp {
 	// Not in a state
 	uint8_t* bios;          // 64 KiB, the BIOS (writable, as ares's: the fast boot patches it)
 	uint8_t* flash[2];      // the cartridge's chips' contents (in a state too, after the machine)
-	uint8_t* rom;           // the game as loaded, both chips' contents back to back
+	uint8_t* rom;           // the cartridge's flash, both chips' contents back to back, as the game left it
 	size_t romSize;
+	uint8_t* dump;          // the cartridge as loaded (the file, erased to the chips' size)
+	uint8_t* touched;       // a bit for each page of 256 bytes written or erased since: elsewhere rom is dump
+	uint32_t flashChanges;  // counts the game's programs, erases and protects
 	bool fastBoot;          // ares's Fast Boot (off by default): the BIOS's animation skipped
 	uint64_t scalar[NGP_THREADS];
 	uint64_t next;          // the earliest clock among the parts other than the CPU
@@ -284,21 +287,41 @@ struct Ngp {
 
 extern struct Ngp ngp;
 
-// The game (both chips' contents back to back) and the BIOS are copied. False if either is the wrong
-// size: the first chip, the first 16 Mbit, must be one of ares's (4, 8 or 16 Mbit), and the BIOS 64 KiB.
-// A second chip of a size ares doesn't know isn't there, as in ares.
+// The game (both chips' contents back to back) and the BIOS are copied, the game onto the smallest
+// cartridge that holds it (ares's loader: 4, 8 or 16 Mbit, or 16 and 4, 8 or 16), the rest erased. False
+// for a BIOS that isn't 64 KiB or a game that is empty or larger than 32 Mbit.
 bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t romSize, const uint8_t* bios, size_t biosSize);
 void ngpUnload(void);
 void ngpPower(void);
 // A frame with these buttons held: the picture is in ngp.picture and the sound in ngp.sound
 void ngpRunFrame(uint16_t buttons);
 
-// The cartridge's flash as a save holds it: both chips' contents, which the game writes (ngp.rom)
-size_t ngpSaveSize(void);
-bool ngpSaveModified(void);
-// States: the machine, then the cartridge's flash
+// Saves: what the game wrote to its flash, as NeoPop's flash file (RACE's .ngf and Mednafen's .flash): a
+// header (0x0053, the blocks, the file's length), then each block's bus address (chip 0 at 0x200000, chip
+// 1 at 0x800000), its length (to 32 KiB) and its bytes. Only what differs from the game as loaded, in at
+// most 32 blocks; none when the game wrote nothing. ngpSaveWrite gives the file's length, and writes it
+// when room holds it.
+size_t ngpSaveWrite(uint8_t* data, size_t room);
+// The file's blocks put on the flash. False, and nothing changed, for a spoilt file or one for a larger
+// cartridge.
+bool ngpSaveRead(const uint8_t* data, size_t size);
+// Marks pages of the flash written or erased (ngpcart.c)
+void ngpFlashTouched(size_t offset, size_t length);
+// The console's own memory, which its battery keeps between games: the CPU's RAM and the Z80's (as ares
+// keeps them) and the clock, with the time it was saved at. A file for each model. Load it before
+// ngpPower, which then starts the BIOS as a console switched back on (it skips its setup); the clock runs
+// on by the seconds since. Load fails, leaving the console as it was, for another model's or a spoilt one.
+enum { NGP_CONSOLE_SIZE = 4 + 1 + 3 + 12 * 1024 + 4 * 1024 + 12 + 8 };
+void ngpConsoleSave(uint8_t* data, int64_t now);
+bool ngpConsoleLoad(const uint8_t* data, size_t size, int64_t now);
+// The console as one whose battery ran out: its RAMs and clock cleared
+void ngpConsoleClear(void);
+// States: the machine, then what the flash holds that differs from the game as loaded, as runs (offset,
+// length, the bytes or, for erased ones, none), in a fixed room of NGP_STATE_FLASH bytes. A save fails if
+// the game has written more than that.
+enum { NGP_STATE_FLASH = 256 * 1024 };
 size_t ngpStateSize(void);
-void ngpStateSave(uint8_t* data);
+bool ngpStateSave(uint8_t* data);
 bool ngpStateLoad(const uint8_t* data, size_t size);
 
 // Between the files (ngp.c)
@@ -328,6 +351,7 @@ void ngpWriteIO(uint8_t address, uint8_t data);
 void ngpPrescalerStep(uint32_t clocks);
 void ngpAdcStep(uint32_t clocks);
 void ngpRtcStep(uint32_t clocks);
+void ngpRtcRunOn(uint64_t seconds);
 void ngpWatchdogStep(uint32_t clocks);
 void ngpIoPower(void);
 void ngpInterruptsPoll(void);  // (ngpcpu.c)

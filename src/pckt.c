@@ -204,10 +204,6 @@ void pcktRunFrame(struct Pckt* p) {
 void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
 	*size = 0;
 	if (isNeoGeoPocket(p->system)) {
-		if (which == PCKT_MEMORY_SAVE) {
-			*size = ngpSaveSize();
-			return ngp.rom;
-		}
 		if (which == PCKT_MEMORY_RAM) {
 			*size = 12 * 1024;
 			return ngp.m.ram;
@@ -241,6 +237,51 @@ void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
 	return NULL;
 }
 
+const char* pcktSaveFileExtension(const struct Pckt* p) {
+	return isNeoGeoPocket(p->system) ? "ngf" : NULL;
+}
+
+size_t pcktSaveFileWrite(const struct Pckt* p, uint8_t* data, size_t room) {
+	return isNeoGeoPocket(p->system) ? ngpSaveWrite(data, room) : 0;
+}
+
+bool pcktSaveFileRead(struct Pckt* p, const uint8_t* data, size_t size) {
+	return isNeoGeoPocket(p->system) && ngpSaveRead(data, size);
+}
+
+uint32_t pcktSaveFileChanges(const struct Pckt* p) {
+	return isNeoGeoPocket(p->system) ? ngp.flashChanges : 0;
+}
+
+const char* pcktConsoleName(const struct Pckt* p) {
+	return p->system == PCKT_NEOGEO_POCKET ? "ngp" : p->system == PCKT_NEOGEO_POCKET_COLOR ? "ngpc" : NULL;
+}
+
+size_t pcktConsoleSize(const struct Pckt* p) {
+	return isNeoGeoPocket(p->system) ? NGP_CONSOLE_SIZE : 0;
+}
+
+void pcktConsoleSave(const struct Pckt* p, uint8_t* data) {
+	if (isNeoGeoPocket(p->system)) {
+		ngpConsoleSave(data, p->now);
+	}
+}
+
+bool pcktConsoleLoad(struct Pckt* p, const uint8_t* data, size_t size, int64_t now) {
+	if (!isNeoGeoPocket(p->system) || !ngpConsoleLoad(data, size, now)) {
+		return false;
+	}
+	pcktReset(p);
+	return true;
+}
+
+void pcktConsoleClear(struct Pckt* p) {
+	if (isNeoGeoPocket(p->system)) {
+		ngpConsoleClear();
+	}
+	pcktReset(p);
+}
+
 // A state: "PCKT", its version, the system, the frame count and the sound's carry, then the machine's
 enum { STATE_VERSION = 4, STATE_SIZE = 4 + 4 + 4 + 8 + 8 };
 
@@ -258,7 +299,7 @@ static uint32_t get32(const uint8_t* at) {
 	return (uint32_t) at[0] | (uint32_t) at[1] << 8 | (uint32_t) at[2] << 16 | (uint32_t) at[3] << 24;
 }
 
-void pcktSave(const struct Pckt* p, uint8_t* data) {
+bool pcktSave(const struct Pckt* p, uint8_t* data) {
 	memcpy(data, "PCKT", 4);
 	put32(data + 4, STATE_VERSION);
 	put32(data + 8, (uint32_t) p->system);
@@ -269,8 +310,9 @@ void pcktSave(const struct Pckt* p, uint8_t* data) {
 		wsStateSave(data + STATE_SIZE);
 	}
 	if (isNeoGeoPocket(p->system)) {
-		ngpStateSave(data + STATE_SIZE);
+		return ngpStateSave(data + STATE_SIZE);
 	}
+	return true;
 }
 
 bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {

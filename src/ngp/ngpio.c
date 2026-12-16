@@ -579,40 +579,64 @@ static uint8_t daysInMonth(void) {
 	return 0x31;
 }
 
+// A day on: the weekday, the day and what it carries into
+static void rtcDay(void) {
+	M.rtc.weekday++;
+	if (M.rtc.weekday >= 7) M.rtc.weekday = 0;
+	M.rtc.day++;
+	if ((M.rtc.day & 15) >= 0x0a) M.rtc.day += 6;
+	if (M.rtc.day <= daysInMonth()) return;
+	M.rtc.day = 1;
+	M.rtc.month++;
+	if ((M.rtc.month & 15) >= 0x0a) M.rtc.month += 6;
+	if (M.rtc.month <= 0x12) return;
+	M.rtc.month = 1;
+	M.rtc.year++;
+	if ((M.rtc.year & 15) >= 0x0a) M.rtc.year += 6;
+	// (ares tests the ones digit against 0x99, so the year never goes back to 0)
+}
+
+// A second on, and what it carries into
+static void rtcSecond(void) {
+	M.rtc.second++;
+	if ((M.rtc.second & 15) <= 0x09) return;
+	M.rtc.second += 6;
+	if (M.rtc.second <= 0x59) return;
+	M.rtc.second = 0;
+	M.rtc.minute++;
+	if ((M.rtc.minute & 15) <= 0x09) return;
+	M.rtc.minute += 6;
+	if (M.rtc.minute <= 0x59) return;
+	M.rtc.minute = 0;
+	M.rtc.hour++;
+	if ((M.rtc.hour & 15) >= 0x0a) M.rtc.hour += 6;
+	if (M.rtc.hour <= 0x23) return;
+	M.rtc.hour = 0;
+	rtcDay();
+}
+
 void ngpRtcStep(uint32_t clocks) {
 	M.rtc.counter += clocks;
 	while (M.rtc.counter >= CPU_FREQUENCY) {
 		M.rtc.counter -= CPU_FREQUENCY;
-		if (!M.rtc.enable) {
-			continue;
+		if (M.rtc.enable) {
+			rtcSecond();
 		}
-		M.rtc.second++;
-		if ((M.rtc.second & 15) <= 0x09) continue;
-		M.rtc.second += 6;
-		if (M.rtc.second <= 0x59) continue;
-		M.rtc.second = 0;
-		M.rtc.minute++;
-		if ((M.rtc.minute & 15) <= 0x09) continue;
-		M.rtc.minute += 6;
-		if (M.rtc.minute <= 0x59) continue;
-		M.rtc.minute = 0;
-		M.rtc.hour++;
-		if ((M.rtc.hour & 15) >= 0x0a) M.rtc.hour += 6;
-		if (M.rtc.hour <= 0x23) continue;
-		M.rtc.hour = 0;
-		M.rtc.weekday++;
-		if (M.rtc.weekday >= 7) M.rtc.weekday = 0;
-		M.rtc.day++;
-		if ((M.rtc.day & 15) >= 0x0a) M.rtc.day += 6;
-		if (M.rtc.day <= daysInMonth()) continue;
-		M.rtc.day = 1;
-		M.rtc.month++;
-		if ((M.rtc.month & 15) >= 0x0a) M.rtc.month += 6;
-		if (M.rtc.month <= 0x12) continue;
-		M.rtc.month = 1;
-		M.rtc.year++;
-		if ((M.rtc.year & 15) >= 0x0a) M.rtc.year += 6;
-		// (ares tests the ones digit against 0x99, so the year never goes back to 0)
+	}
+}
+
+// Not ares's: the clock runs on, on the console's battery, for the seconds it was switched off (whole
+// days a day at a time, up to a century)
+void ngpRtcRunOn(uint64_t seconds) {
+	if (!M.rtc.enable) {
+		return;
+	}
+	uint64_t days = seconds / 86400;
+	for (uint64_t d = 0; d < days && d < 36525; d++) {
+		rtcDay();
+	}
+	for (uint64_t s = 0; s < seconds % 86400; s++) {
+		rtcSecond();
 	}
 }
 
@@ -761,7 +785,7 @@ uint8_t ngpReadIO(uint8_t address) {
 		data = (uint8_t) ((M.bus[NGP_CS1].mask >> 8 & 3) | (M.bus[NGP_CS1].mask >> 16 & 0x3f) << 2);
 		break;
 #ifndef NGP_ARES
-	// Not ares's, provisionally (OPEN.md 58): CAP3L, CAP3H, CAP4L, CAP4H, as the data book's map has them
+	// Not ares's (OPEN.md 58): CAP3L, CAP3H, CAP4L, CAP4H, as the data book's map has them
 	// (Table 5). ares read CAP3's low byte at 0x44 and 0x46 and CAP4's high byte at 0x45 and 0x47.
 	case 0x44: data = (uint8_t) M.t5.captureA; break; // CAP3
 	case 0x45: data = (uint8_t) (M.t5.captureA >> 8); break;
@@ -1314,7 +1338,11 @@ void ngpIoPower(void) {
 	memset(&M.sc0, 0, sizeof M.sc0);
 	memset(&M.sc1, 0, sizeof M.sc1);
 	memset(&M.adc, 0, sizeof M.adc);
+#ifdef NGP_ARES
 	memset(&M.rtc, 0, sizeof M.rtc);
+#endif
+	// (Not ares's: the clock runs on the console's battery, so switching it off and on leaves it as it was.
+	// It starts cleared, with the rest of the machine, when the console is made or its memory cleared.)
 	memset(&M.watchdog, 0, sizeof M.watchdog);
 	memset(&M.dram, 0, sizeof M.dram);
 	M.dram.selfRefresh = 1;

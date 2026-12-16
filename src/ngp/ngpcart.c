@@ -92,7 +92,9 @@ static void program(unsigned chip, uint32_t address, uint8_t data) {
 		if (*byte != (*byte & data)) {
 			f->modified = 1;
 			*byte &= data;
+			ngpFlashTouched((size_t) (byte - ngp.rom), 1);
 		}
+		ngp.flashChanges++;
 	}
 	status(f, NGP_FLASH_READ);
 }
@@ -103,6 +105,7 @@ static void protect(unsigned chip, uint32_t address) {
 	if (id >= 0 && f->blocks[id].writable) {
 		f->blocks[id].writable = 0;
 		f->modified = 1;
+		ngp.flashChanges++;
 	}
 	status(f, NGP_FLASH_READ);
 }
@@ -114,6 +117,8 @@ static void erase(unsigned chip, uint32_t address) {
 	if (id >= 0 && f->blocks[id].writable) {
 		memset(ngp.flash[chip] + f->blocks[id].offset, 0xff, f->blocks[id].length);
 		f->modified = 1;
+		ngpFlashTouched((size_t) (ngp.flash[chip] - ngp.rom) + f->blocks[id].offset, f->blocks[id].length);
+		ngp.flashChanges++;
 	}
 	status(f, NGP_FLASH_ACKNOWLEDGE);
 }
