@@ -249,6 +249,7 @@ struct NgpMachine {
 		uint16_t hcounter; // 10 bits
 		uint8_t hblankEnableIRQ, vblankEnableIRQ, hblankActive, vblankActive, characterOver, planePriority;
 		uint8_t stage, x, y; // where its loop is (ngpkge.c)
+		uint8_t drawn;       // the pixels of line y drawn so far (ngpkge.c draws them when they're needed)
 	} kge;
 
 	// The cartridge
@@ -347,6 +348,7 @@ void ngpKgePower(void);
 uint8_t ngpKgeRead(uint32_t address);
 void ngpKgeWrite(uint32_t address, uint8_t data);
 void ngpKgeColors(void);
+uint64_t ngpKgeClock(void);    // the display's clock as ares's would be (its own runs ahead in a line's pixels)
 uint8_t ngpReadIO(uint8_t address);  // (ngpio.c)
 void ngpWriteIO(uint8_t address, uint8_t data);
 void ngpPrescalerStep(uint32_t clocks);

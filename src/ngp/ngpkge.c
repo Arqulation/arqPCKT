@@ -15,6 +15,9 @@
 #define K (ngp.m.kge)
 #define BIT(x, n) ((unsigned) ((x) >> (n)) & 1u)
 
+static void draw(unsigned upTo);
+static void pixelsReached(void);
+
 static bool color(void) {
 	return M.model == NGP_COLOR;
 }
@@ -124,7 +127,9 @@ uint8_t ngpKgeRead(uint32_t address) {
 	case 0x8004: return K.window.hlength;
 	case 0x8005: return K.window.vlength;
 	case 0x8006: return K.vlines;
-	case 0x8008: return (uint8_t) (K.hcounter >> 2);
+	case 0x8008:
+		pixelsReached();
+		return (uint8_t) (K.hcounter >> 2);
 	case 0x8009: return K.vcounter;
 	case 0x8010: return (uint8_t) (K.vblankActive << 6 | K.characterOver << 7);
 	case 0x8012: return (uint8_t) (K.window.color | K.negate << 7);
@@ -167,6 +172,11 @@ static void ioReset(void) {
 }
 
 void ngpKgeWrite(uint32_t address, uint8_t data) {
+	// The pixels the display has reached are drawn first, with what they saw
+	if (K.stage == 1) {
+		pixelsReached();
+		draw(K.x);
+	}
 	address = 0x8000 | (address & 0x3fff);
 	if (address >= 0x8200 && address <= 0x83ff) return writeColor(address, data);
 	if (address >= 0x8800 && address <= 0x88ff) return writeObject((uint8_t) address, data);
@@ -237,29 +247,33 @@ static int windowRender(unsigned x, unsigned y) {
 	return K.window.color;
 }
 
-// A plane's colour in the low 6 bits and its priority in bit 8
-static int planeRender(unsigned n, uint8_t x, uint8_t y) {
-	x = (uint8_t) (x + K.plane[n].hscroll);
-	y = (uint8_t) (y + K.plane[n].vscroll);
-	unsigned const address = (unsigned) (x >> 3) | (unsigned) (y >> 3) << 5 | n << 10;
-	unsigned px = x & 7, py = y & 7;
-	struct NgpAttribute const* a = &K.attributes[address];
-	if (a->hflip) px ^= 7;
-	if (a->vflip) py ^= 7;
-	unsigned const index = K.characters[a->character][py][px];
-	if (!index) {
-		return -1;
+// A plane's pixels from x to end - 1 on line y: its colour in the low 6 bits and its priority in bit 8,
+// or -1 where it has none (ares's plane render, pixel by pixel)
+static void planeSpan(unsigned n, unsigned x, unsigned end, uint8_t y, int* out) {
+	uint8_t const py0 = (uint8_t) (y + K.plane[n].vscroll);
+	unsigned const priority = (unsigned) (K.planePriority ^ (n == 0)) << 8;
+	struct NgpAttribute const* row = &K.attributes[(unsigned) (py0 >> 3) << 5 | n << 10];
+	uint8_t const* palettes = &K.plane[n].palette[0][0];
+	bool const k2 = color();
+	unsigned const mode = K.colorMode;
+	for (; x < end; x++) {
+		uint8_t const px = (uint8_t) (x + K.plane[n].hscroll);
+		struct NgpAttribute const* a = &row[px >> 3];
+		unsigned const index = K.characters[a->character][a->vflip ? (py0 & 7) ^ 7 : py0 & 7][a->hflip ? (px & 7) ^ 7 : px & 7];
+		if (!index) {
+			out[x] = -1;
+			continue;
+		}
+		unsigned c = 0;
+		if (!k2) {
+			c = palettes[a->palette * 4 + index];
+		} else if (mode == 0) {
+			c = (a->code * 4u + index) & 63;
+		} else {
+			c = (a->palette * 8u + palettes[a->palette * 4 + index]) & 63;
+		}
+		out[x] = (int) (c | priority);
 	}
-	unsigned const priority = K.planePriority ^ (n == 0);
-	unsigned c = 0;
-	if (!color()) {
-		c = K.plane[n].palette[a->palette][index];
-	} else if (K.colorMode == 0) {
-		c = (a->code * 4u + index) & 63;
-	} else {
-		c = (a->palette * 8u + K.plane[n].palette[a->palette][index]) & 63;
-	}
-	return (int) (c | priority << 8);
 }
 
 // The sprites on line y, in their order (ares buffers a line ahead and draws all 64 on one, as hardware
@@ -298,42 +312,44 @@ static void spriteBegin(uint8_t y) {
 	}
 }
 
-static int spriteRender(uint8_t x) {
+// The sprites' pixels from x to end - 1, each the first of the line's sprites (in their order) with a
+// colour there, as ares's sprite render finds it pixel by pixel; -1 where none has
+static void spriteSpan(unsigned x, unsigned end, int* out) {
+	for (unsigned i = x; i < end; i++) {
+		out[i] = -1;
+	}
 	for (unsigned n = 0; n < 64; n++) {
 		struct NgpTile const* t = &K.sprite.tiles[n];
 		if (!t->priority) {
 			continue;
 		}
-		uint8_t tx = (uint8_t) (x - t->x);
-		if (tx >= 8) {
-			continue;
+		for (unsigned i = 0; i < 8; i++) {
+			unsigned const px = (uint8_t) (t->x + i);
+			if (px < x || px >= end || out[px] >= 0) {
+				continue;
+			}
+			unsigned const index = K.characters[t->character][t->y & 7][t->hflip ? i ^ 7 : i];
+			if (!index) {
+				continue;
+			}
+			unsigned c = 0;
+			if (!color()) {
+				c = K.sprite.palette[t->palette][index];
+			} else if (K.colorMode == 0) {
+				c = (t->code * 4u + index) & 63;
+			} else {
+				c = (t->palette * 8u + K.sprite.palette[t->palette][index]) & 63;
+			}
+			out[px] = (int) (c | (unsigned) t->priority << 8);
 		}
-		if (t->hflip) tx ^= 7;
-		unsigned const index = K.characters[t->character][t->y & 7][tx];
-		if (!index) {
-			continue;
-		}
-		unsigned c = 0;
-		if (!color()) {
-			c = K.sprite.palette[t->palette][index];
-		} else if (K.colorMode == 0) {
-			c = (t->code * 4u + index) & 63;
-		} else {
-			c = (t->palette * 8u + K.sprite.palette[t->palette][index]) & 63;
-		}
-		return (int) (c | (unsigned) t->priority << 8);
 	}
-	return -1;
 }
 
 // ---- dac.cpp: the layers in their priorities. The development manual says only background mode 2
 // shows the background colour, but a game sets 0 and expects it, so ares takes the mode's low bit.
 
-static void dacRun(uint8_t x, uint8_t y) {
+static void dacRun(uint8_t x, uint8_t y, int plane1, int plane2, int sprite) {
 	uint16_t c = 0;
-	int const plane1 = planeRender(0, x, y);
-	int const plane2 = planeRender(1, x, y);
-	int const sprite = spriteRender(x);
 	int const window = windowRender(x, y);
 	bool const k2 = color();
 	unsigned const mode = K.colorMode;
@@ -371,6 +387,53 @@ static void kgeStep(unsigned clocks) {
 	M.clock[NGP_KGE] += (uint64_t) clocks * ngp.scalar[NGP_KGE];
 }
 
+// Not ares's way, with ares's result. ares's display takes a turn for each pixel (3 clocks), and the CPU
+// sees two things of it on a line: the pixels drawn (what a write to the display's registers or memory
+// changes from then on) and its counter at 0x8008. Neither changes anything else, so here the display's
+// turn jumps to the pixels' end, where its hblank is, and works both out when the CPU looks: ares has
+// drawn pixel x when its start (the line's start plus x pixels) is before the CPU's clock, as the
+// display runs whenever the CPU passes it. Each pixel is drawn before anything it reads changes
+// (ngpKgeWrite) or at the line's end.
+static void draw(unsigned upTo) {
+	if (K.drawn >= upTo) {
+		return;
+	}
+	int sprites[NGP_WIDTH], plane1[NGP_WIDTH], plane2[NGP_WIDTH];
+	planeSpan(0, K.drawn, upTo, K.y, plane1);
+	planeSpan(1, K.drawn, upTo, K.y, plane2);
+	spriteSpan(K.drawn, upTo, sprites);
+	for (unsigned x = K.drawn; x < upTo; x++) {
+		dacRun((uint8_t) x, K.y, plane1[x], plane2[x], sprites[x]);
+	}
+	K.drawn = (uint8_t) upTo;
+}
+
+// The pixels ares's display would have reached by now (K.x of them) and its counter; while it waits in
+// its pixels (stage 1) its clock is at their end
+static void pixelsReached(void) {
+	if (K.stage != 1 || K.x >= NGP_WIDTH) {
+		return;
+	}
+	uint64_t const step = 3 * ngp.scalar[NGP_KGE], start = M.clock[NGP_KGE] - NGP_WIDTH * step;
+	uint64_t const cpu = M.clock[NGP_CPU];
+	uint64_t reached = cpu > start ? (cpu - start - 1) / step + 1 : 0;
+	reached = reached < NGP_WIDTH ? reached : NGP_WIDTH;
+	if (reached > K.x) {
+		K.hcounter = (uint16_t) ((K.hcounter + 3 * (reached - K.x)) & 0x3ff);
+		K.x = (uint8_t) reached;
+	}
+}
+
+// ares's display, waiting in a line's pixels, has its clock at the first pixel's end past the CPU's
+uint64_t ngpKgeClock(void) {
+	if (K.stage != 1 || K.x >= NGP_WIDTH) {
+		return M.clock[NGP_KGE];
+	}
+	pixelsReached();
+	uint64_t const step = 3 * ngp.scalar[NGP_KGE];
+	return M.clock[NGP_KGE] - (NGP_WIDTH - K.x) * step;
+}
+
 static void frame(void) {
 	for (unsigned n = 0; n < NGP_WIDTH * NGP_HEIGHT; n++) {
 		ngp.picture[n] = ngp.colors[ngp.screen[n]];
@@ -380,31 +443,27 @@ static void frame(void) {
 
 void ngpKgeRun(void) {
 	switch (K.stage) {
-	case 1: goto afterPixel;
+	case 1: goto afterPixels;
 	case 2: goto afterLine;
 	default: break;
 	}
 start:
-	if (K.vcounter < 152) {
-		K.y = K.vcounter;
-		spriteBegin(K.y);
-		K.x = 0;
-		goto pixel;
+	if (K.vcounter >= 152) {
+		goto lineEnd;
 	}
-	goto lineEnd;
-
-pixel:
-	dacRun(K.x, K.y);
-	K.hcounter = (uint16_t) ((K.hcounter + 3) & 0x3ff);
-	kgeStep(3);
+	K.y = K.vcounter;
+	spriteBegin(K.y);
+	K.x = 0;
+	K.drawn = 0;
+	kgeStep(3 * NGP_WIDTH);
 	if (M.clock[NGP_CPU] < M.clock[NGP_KGE]) {
 		K.stage = 1;
-		return; // the CPU's turn
+		return; // the CPU's turn, until the pixels' end
 	}
-afterPixel:
-	if (++K.x < 160) {
-		goto pixel;
-	}
+afterPixels:
+	K.hcounter = (uint16_t) ((K.hcounter + 3 * (NGP_WIDTH - K.x)) & 0x3ff);
+	K.x = NGP_WIDTH;
+	draw(NGP_WIDTH);
 	if (K.vcounter <= 150) {
 		K.hblankActive = 1;
 		ngpSetTi0(!K.hblankEnableIRQ);

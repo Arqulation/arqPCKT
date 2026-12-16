@@ -65,8 +65,9 @@ void ngpThreadRecreate(unsigned thread) {
 	uint64_t most = 0;
 	for (unsigned i = 0; i < n; i++) {
 		unsigned const t = M.order[i];
-		if (M.clock[t] - t > most) {
-			most = M.clock[t] - t;
+		uint64_t const clock = t == NGP_KGE ? ngpKgeClock() : M.clock[t];
+		if (clock - t > most) {
+			most = clock - t;
 		}
 	}
 	M.clock[thread] = most + thread;
@@ -566,6 +567,7 @@ bool ngpStateLoad(const uint8_t* data, size_t size) {
 	M.kge.vlines = M.kge.vlines < 152 ? 152 : M.kge.vlines; // as a write leaves it: else no frame would end
 	M.kge.x = M.kge.x <= NGP_WIDTH ? M.kge.x : 0; // NGP_WIDTH once a line's pixels are done
 	M.kge.y = M.kge.y < NGP_HEIGHT ? M.kge.y : 0;
+	M.kge.drawn = M.kge.drawn <= NGP_WIDTH ? M.kge.drawn : NGP_WIDTH;
 	M.kge.window.color &= 7;
 	M.kge.backgroundColor &= 7;
 	M.kge.planePriority &= 1;

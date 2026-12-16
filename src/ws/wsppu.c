@@ -128,25 +128,71 @@ static void screenScanline(struct WsScreen* s) {
 	s->vscroll[0] = s->vscroll[1];
 }
 
-static void screenPixel(struct WsScreen* s, uint8_t x, uint8_t y) {
-	s->output.valid = 0;
-	s->output.color = 0;
+// A tile's row of 8 colours, as fetch finds each
+static void fetchRow(unsigned tile, unsigned y, uint8_t* row) {
+	y &= 7;
+	tile &= grayscale() ? 0x1ff : 0x3ff;
+	if (planar() && depth() == 2) {
+		uint16_t const data = iram16((uint16_t) (0x2000 + (tile << 4) + (y << 1)));
+		for (unsigned x = 0; x < 8; x++) {
+			row[x] = (uint8_t) ((data >> (7 - x) & 1) | (data >> (15 - x) & 1) << 1);
+		}
+	} else if (planar() && depth() == 4) {
+		uint32_t const data = iram32((uint16_t) (0x4000 + (tile << 5) + (y << 2)));
+		for (unsigned x = 0; x < 8; x++) {
+			row[x] = (uint8_t) ((data >> (7 - x) & 1) | (data >> (15 - x) & 1) << 1 | (data >> (23 - x) & 1) << 2 |
+				(data >> (31 - x) & 1) << 3);
+		}
+	} else if (packed() && depth() == 2) {
+		for (unsigned x = 0; x < 8; x++) {
+			uint8_t const data = iram8((uint16_t) (0x2000 + (tile << 4) + (y << 1) + (x >> 2)));
+			row[x] = data >> (6 - ((x & 3) << 1)) & 3;
+		}
+	} else if (packed() && depth() == 4) {
+		for (unsigned x = 0; x < 8; x++) {
+			uint8_t const data = iram8((uint16_t) (0x4000 + (tile << 5) + (y << 2) + (x >> 1)));
+			row[x] = data >> (4 - ((x & 1) << 2)) & 15;
+		}
+	} else {
+		memset(row, 0, 8);
+	}
+}
+
+// A screen's line, each pixel as ares's screen pixel finds it (a tile's 8 worked out once); its output
+// left as the last pixel's
+static void screenLine(struct WsScreen* s, uint8_t y, uint8_t* valid, uint16_t* colors) {
 	if (!s->enable[0]) {
+		memset(valid, 0, WS_WIDTH);
+		memset(colors, 0, WS_WIDTH * sizeof *colors);
+		s->output.valid = 0;
+		s->output.color = 0;
 		return;
 	}
-	x = (uint8_t) (x + s->hscroll[0]);
-	y = (uint8_t) (y + s->vscroll[0]);
-	unsigned const address = ((unsigned) (x >> 3) << 1 | (unsigned) (y >> 3) << 6 | (unsigned) s->mapBase[0] << 11) & 0x7fff;
-	uint16_t const attributes = iram16((uint16_t) address);
-	unsigned const tile = (attributes & 0x1ff) | (attributes >> 13 & 1) << 9;
-	unsigned const pal = attributes >> 9 & 15;
-	unsigned const hflip = (attributes >> 14 & 1) * 7;
-	unsigned const vflip = (attributes >> 15 & 1) * 7;
-	unsigned const color = fetch(tile, x ^ hflip, y ^ vflip);
-	if (opaque(pal, color)) {
-		s->output.valid = 1;
-		s->output.color = palette(pal, color);
+	uint8_t const sy = (uint8_t) (y + s->vscroll[0]);
+	uint8_t tileValid[8];
+	uint16_t tileColors[8];
+	for (unsigned x = 0; x < WS_WIDTH; x++) {
+		uint8_t const sx = (uint8_t) (x + s->hscroll[0]);
+		if (x == 0 || !(sx & 7)) {
+			unsigned const address = ((unsigned) (sx >> 3) << 1 | (unsigned) (sy >> 3) << 6 | (unsigned) s->mapBase[0] << 11) & 0x7fff;
+			uint16_t const attributes = iram16((uint16_t) address);
+			unsigned const tile = (attributes & 0x1ff) | (attributes >> 13 & 1) << 9;
+			unsigned const pal = attributes >> 9 & 15;
+			unsigned const hflip = (attributes >> 14 & 1) * 7;
+			unsigned const vflip = (attributes >> 15 & 1) * 7;
+			uint8_t row[8];
+			fetchRow(tile, sy ^ vflip, row);
+			for (unsigned i = 0; i < 8; i++) {
+				unsigned const color = row[i ^ hflip];
+				tileValid[i] = opaque(pal, color);
+				tileColors[i] = tileValid[i] ? palette(pal, color) : 0;
+			}
+		}
+		valid[x] = tileValid[sx & 7];
+		colors[x] = tileColors[sx & 7];
 	}
+	s->output.valid = valid[WS_WIDTH - 1];
+	s->output.color = colors[WS_WIDTH - 1];
 }
 
 // sprite.cpp
@@ -184,13 +230,18 @@ static void spriteScanline(uint8_t y) {
 	}
 }
 
-static void spritePixel(uint8_t x, uint8_t y) {
+// The sprites' line: at each pixel the first of the line's sprites (in their order) with a colour
+// there that shows (a sprite behind screen 2 doesn't where it has a colour, and the search goes on), as
+// ares's sprite pixel finds it; taken sprite by sprite, which keeps each pixel's order. Its output left
+// as the last pixel's.
+static void spriteLine(uint8_t y, const uint8_t* screen2, uint8_t* valid, uint16_t* colors) {
+	memset(valid, 0, WS_WIDTH);
+	memset(colors, 0, WS_WIDTH * sizeof *colors);
 	P.sprite.output.valid = 0;
 	P.sprite.output.color = 0;
 	if (!P.sprite.enable[0]) {
 		return;
 	}
-	bool const outside = windowOutside(&P.sprite.window, x, y);
 	for (unsigned i = 0; i < P.sprite.objectCount; i++) {
 		uint32_t const attributes = P.sprite.objects[i];
 		unsigned const tile = attributes & 0x1ff;
@@ -201,49 +252,52 @@ static void spritePixel(uint8_t x, uint8_t y) {
 		unsigned const vflip = (attributes >> 15 & 1) * 7;
 		uint8_t const voffset = (uint8_t) (attributes >> 16);
 		uint8_t const hoffset = (uint8_t) (attributes >> 24);
-		if (P.sprite.window.enable[0] && region != outside) {
-			continue;
-		}
-		if ((uint8_t) (x - hoffset) > 7) {
-			continue;
-		}
-		unsigned const color = fetch(tile, (unsigned) (x - hoffset) ^ hflip, (unsigned) (y - voffset) ^ vflip);
-		if (opaque(pal, color)) {
-			if (!priority && P.screen2.output.valid) {
+		for (unsigned k = 0; k < 8; k++) {
+			uint8_t const x = (uint8_t) (hoffset + k);
+			if (x >= WS_WIDTH || valid[x]) {
 				continue;
 			}
-			P.sprite.output.valid = 1;
-			P.sprite.output.color = palette(pal, color);
-			break;
+			if (P.sprite.window.enable[0] && region != windowOutside(&P.sprite.window, x, y)) {
+				continue;
+			}
+			unsigned const color = fetch(tile, k ^ hflip, (unsigned) (y - voffset) ^ vflip);
+			if (opaque(pal, color)) {
+				if (!priority && screen2[x]) {
+					continue;
+				}
+				valid[x] = 1;
+				colors[x] = palette(pal, color);
+			}
 		}
 	}
+	P.sprite.output.valid = valid[WS_WIDTH - 1];
+	P.sprite.output.color = colors[WS_WIDTH - 1];
 }
 
 // dac.cpp
 
-static void dacPixel(uint16_t* line, uint8_t x) {
-	unsigned color = backdrop(P.dac.backdrop[0]);
-	if (P.dac.enable[0]) {
-		if (P.screen1.output.valid) {
-			color = P.screen1.output.color;
-		}
-		if (P.screen2.output.valid) {
-			color = P.screen2.output.color;
-		}
-		if (P.sprite.output.valid) {
-			color = P.sprite.output.color;
-		}
-		if (ws.model == WS_WONDERSWAN_COLOR && P.dac.contrast[0] == 1) {
-			// ares's rough model of the high contrast: each component times 1.5, at most 15
-			unsigned result = 0;
-			for (unsigned shift = 0; shift < 12; shift += 4) {
-				unsigned const c = color >> shift & 15;
-				result |= (c * 3 >= 31 ? 15 : c * 3 / 2) << shift;
+static void dacLine(uint16_t* line, const uint8_t* valid1, const uint16_t* colors1, const uint8_t* valid2,
+	const uint16_t* colors2, const uint8_t* validS, const uint16_t* colorsS) {
+	unsigned const back = backdrop(P.dac.backdrop[0]);
+	bool const high = ws.model == WS_WONDERSWAN_COLOR && P.dac.contrast[0] == 1;
+	for (unsigned x = 0; x < WS_WIDTH; x++) {
+		unsigned color = back;
+		if (P.dac.enable[0]) {
+			if (valid1[x]) color = colors1[x];
+			if (valid2[x]) color = colors2[x];
+			if (validS[x]) color = colorsS[x];
+			if (high) {
+				// ares's rough model of the high contrast: each component times 1.5, at most 15
+				unsigned result = 0;
+				for (unsigned shift = 0; shift < 12; shift += 4) {
+					unsigned const c = color >> shift & 15;
+					result |= (c * 3 >= 31 ? 15 : c * 3 / 2) << shift;
+				}
+				color = result;
 			}
-			color = result;
 		}
+		line[x] = (uint16_t) color;
 	}
-	line[x] = (uint16_t) color;
 }
 
 // timer.cpp: true when the counter would reach 0, even if it's stopped
@@ -294,22 +348,25 @@ void wsPpuRun(void) {
 		P.dac.contrast[0] = P.dac.contrast[1];
 		P.dac.backdrop[0] = P.dac.backdrop[1];
 		uint16_t* const line = ws.m.lines + (y < WS_HEIGHT ? y : 0) * WS_WIDTH;
-		for (unsigned x = 0; x < WS_WIDTH; x++) {
-			screenPixel(&P.screen1, (uint8_t) x, y);
-			screenPixel(&P.screen2, (uint8_t) x, y);
-			if (P.window2.enable[0]) {
-				if (P.window2.invert[0] == 0 && windowOutside(&P.window2, (uint8_t) x, y)) {
-					P.screen2.output.valid = 0;
-					P.screen2.output.color = 0;
-				}
-				if (P.window2.invert[0] == 1 && windowInside(&P.window2, (uint8_t) x, y)) {
-					P.screen2.output.valid = 0;
-					P.screen2.output.color = 0;
+		// Not ares's way, with ares's result: each layer a line at a time, not each pixel through all of them
+		uint8_t valid1[WS_WIDTH], valid2[WS_WIDTH], validS[WS_WIDTH];
+		uint16_t colors1[WS_WIDTH], colors2[WS_WIDTH], colorsS[WS_WIDTH];
+		screenLine(&P.screen1, y, valid1, colors1);
+		screenLine(&P.screen2, y, valid2, colors2);
+		if (P.window2.enable[0]) {
+			for (unsigned x = 0; x < WS_WIDTH; x++) {
+				bool const hidden = P.window2.invert[0] == 0 ? windowOutside(&P.window2, (uint8_t) x, y)
+					: P.window2.invert[0] == 1 && windowInside(&P.window2, (uint8_t) x, y);
+				if (hidden) {
+					valid2[x] = 0;
+					colors2[x] = 0;
 				}
 			}
-			spritePixel((uint8_t) x, y);
-			dacPixel(line, (uint8_t) x);
+			P.screen2.output.valid = valid2[WS_WIDTH - 1];
+			P.screen2.output.color = colors2[WS_WIDTH - 1];
 		}
+		spriteLine(y, valid2, validS, colorsS);
+		dacLine(line, valid1, colors1, valid2, colors2, validS, colorsS);
 	} else if (P.vcounter == 144) {
 		wsRaise(WS_IRQ_VBLANK);
 		if (timerStep(&P.vtimer)) {
