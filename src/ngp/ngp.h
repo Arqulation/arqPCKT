@@ -272,7 +272,7 @@ struct Ngp {
 	uint64_t next;          // the earliest clock among the parts other than the CPU
 	uint16_t buttons;       // held this frame
 	bool runEnd;            // the display reached the frame's end
-	bool apuActive, psgActive; // running now, above the CPU in the C stack (ngpapu.c)
+	bool apuActive;         // running now, above the CPU in the C stack (ngpapu.c)
 	uint8_t yieldTo;        // the part the last one to return handed over to
 	void* apuYield[5];      // where the Z80 jumps back to when it hands over (ngpapu.c)
 	uint32_t colors[4096];  // the colours as the frontend shows them (0RGB8888)
@@ -282,6 +282,31 @@ struct Ngp {
 	size_t soundFrames;
 	double filterA0, filterB1;
 	double volume[16];      // the T6W28's levels
+	// Spin skipping (ngpcpu.c): what changes anything the CPU's loop depends on (writes by it or DMA,
+	// interrupts) is counted; a read of something that changes on its own (I/O, the display's counters
+	// and status, the Z80's RAM) marks the loop unfit.
+	uint64_t changes;
+	bool volatileRead;
+	uint64_t cpuClocks;     // the CPU chip's clocks (after its clock rate) since power
+	struct {
+		struct Tlcs900 cpu; // as it was at the loop's head
+		uint64_t changes, clocks;
+		uint32_t pc, period; // the head; its iteration's clocks, once two were alike
+		uint8_t since;      // instructions since the head was last there
+		bool confirmed;
+	} spinCpu;
+	struct {
+		struct Z80 z80;     // as it was at the loop's head (but its R, which counts instructions)
+		uint8_t nmiLine, irqLine, portData, enable;
+		uint64_t changes, clock, period; // the period in the scheduler's clocks
+		uint8_t r, rStep;   // R at the head; what an iteration adds to it
+		uint8_t since;      // instructions since the head was last there
+		bool valid, confirmed;
+	} spinZ80;
+	uint64_t z80Changes;    // the same for what the Z80's loop depends on (its RAM, port, lines, its writes)
+	uint64_t spinSkips;     // iterations skipped (a check build counts them)
+	uint64_t spinTarget;    // the CPU's clock a skip is going to, while the Z80 is run up to it
+	bool spinProbe, spinStop; // the Z80 run so; it stopped before something the CPU would see
 	// A check build's hook: each sample of ares's stream (192 kHz, after its filter) as it is made
 	void (*streamHook)(double left, double right);
 };
@@ -339,7 +364,7 @@ void ngpApuPower(void);
 void ngpApuEnable(void);
 void ngpApuLoaded(void);
 void ngpSoundSetup(void);
-void ngpPsgRun(void);
+void ngpPsgCatchUp(uint64_t until); // its samples whose clocks are before until (ngpapu.c)
 void ngpPsgPower(void);
 void ngpPsgWriteLeft(uint8_t data);
 void ngpPsgWriteRight(uint8_t data);
@@ -348,7 +373,10 @@ void ngpKgePower(void);
 uint8_t ngpKgeRead(uint32_t address);
 void ngpKgeWrite(uint32_t address, uint8_t data);
 void ngpKgeColors(void);
-uint64_t ngpKgeClock(void);    // the display's clock as ares's would be (its own runs ahead in a line's pixels)
+uint64_t ngpKgeClock(void);
+uint32_t ngpClocksToEvent(void); // the CPU chip's clocks before a timer, the RTC, the watchdog or the A/D converter could change anything (ngpio.c)
+void ngpSpinZ80Head(void);       // the Z80 starting an instruction (ngpcpu.c)
+void ngpSpinReset(void);    // the display's clock as ares's would be (its own runs ahead in a line's pixels)
 uint8_t ngpReadIO(uint8_t address);  // (ngpio.c)
 void ngpWriteIO(uint8_t address, uint8_t data);
 void ngpPrescalerStep(uint32_t clocks);

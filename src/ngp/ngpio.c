@@ -40,6 +40,7 @@ static void setTo3(bool value) {
 	M.to3 = value;
 	if (value) {
 		M.apu.irqLine = 1;
+		ngp.z80Changes++;
 	}
 }
 
@@ -650,6 +651,70 @@ void ngpWatchdogStep(uint32_t clocks) {
 	}
 	M.watchdog.counter -= CPU_FREQUENCY;
 	ngpInterruptTrigger(NGP_INTWD);
+}
+
+// ---- not ares's: how far spin skipping may go (ngpcpu.c)
+
+// The clocks to the prescaler's nth fall of a timer's clock of this period (a power of two)
+static uint64_t toTicks(uint32_t period, uint32_t ticks) {
+	return (uint64_t) (period - (M.prescalerCounter & (period - 1))) + (uint64_t) (ticks - 1) * period;
+}
+
+// The ticks until an 8-bit counter matches, 256 if it is there already
+static uint32_t ticks8(uint8_t counter, uint8_t compare) {
+	uint32_t const n = (uint8_t) (compare - counter);
+	return n ? n : 256;
+}
+
+static uint32_t ticks16(uint16_t counter, uint16_t compare) {
+	uint32_t const n = (uint16_t) (compare - counter);
+	return n ? n : 65536;
+}
+
+static void least(uint64_t* bound, uint64_t clocks) {
+	if (clocks < *bound) {
+		*bound = clocks;
+	}
+}
+
+// The CPU chip's clocks (after its clock rate) up to the first that could change anything: a timer's
+// match (its interrupt, flip-flop, cascade), a timer in a mode not worked out here at its next tick, an
+// A/D conversion's end, the RTC's second, the watchdog's interrupt. Timers clocked by TI0 (the display's
+// hblank) or from another's match are left to their sources.
+uint32_t ngpClocksToEvent(void) {
+	static const uint32_t periods02[4] = { 0, 128, 512, 2048 }; // T0, T2, T4, T5: TI, T1, T4, T16
+	static const uint32_t periods13[4] = { 0, 128, 2048, 32768 }; // T1, T3: cascade, T1, T16, T256
+	uint64_t bound = CPU_FREQUENCY - (M.rtc.counter < CPU_FREQUENCY ? M.rtc.counter : CPU_FREQUENCY - 1);
+	if (M.watchdog.enable) {
+		least(&bound, M.watchdog.counter < CPU_FREQUENCY ? CPU_FREQUENCY - M.watchdog.counter : 1);
+	}
+	if (M.adc.busy) {
+		uint32_t const period = !M.adc.speed ? 160 : 320;
+		least(&bound, M.adc.counter < period ? period - M.adc.counter : 1);
+	}
+	if (M.prescalerEnable) {
+		if (M.t0.enable && (M.t0.mode & 3)) {
+			least(&bound, toTicks(periods02[M.t0.mode & 3], (M.t01.mode & 3) == 0 ? ticks8(M.t0.counter, M.t0.compare) : 1));
+		}
+		if (M.t1.enable && (M.t1.mode & 3) && ((M.t01.mode & 3) == 0 || (M.t01.mode & 3) == 3)) {
+			least(&bound, toTicks(periods13[M.t1.mode & 3], ticks8(M.t1.counter, M.t1.compare)));
+		}
+		if (M.t2.enable && (M.t2.mode & 3)) {
+			least(&bound, toTicks(periods02[M.t2.mode & 3], (M.t23.mode & 3) == 0 ? ticks8(M.t2.counter, M.t2.compare) : 1));
+		}
+		if (M.t3.enable && (M.t3.mode & 3) && ((M.t23.mode & 3) == 0 || (M.t23.mode & 3) == 3)) {
+			least(&bound, toTicks(periods13[M.t3.mode & 3], ticks8(M.t3.counter, M.t3.compare)));
+		}
+		if (M.t4.enable && (M.t4.mode & 3)) {
+			uint32_t const a = ticks16(M.t4.counter, M.t4.compareA), b = ticks16(M.t4.counter, M.t4.compareB);
+			least(&bound, toTicks(periods02[M.t4.mode & 3], a < b ? a : b));
+		}
+		if (M.t5.enable && (M.t5.mode & 3)) {
+			uint32_t const a = ticks16(M.t5.counter, M.t5.compareA), b = ticks16(M.t5.counter, M.t5.compareB);
+			least(&bound, toTicks(periods02[M.t5.mode & 3], a < b ? a : b));
+		}
+	}
+	return bound < 0xffffffffu ? (uint32_t) bound : 0xffffffffu;
 }
 
 // ---- system/controls.cpp: up and down held together read as the last one alone, swapped once
@@ -1267,14 +1332,15 @@ void ngpWriteIO(uint8_t address, uint8_t data) {
 	case 0x95: M.rtc.minute = data; break;
 	case 0x96: M.rtc.second = data; break;
 	case 0x97: M.rtc.weekday = data & 15; break;
-	case 0xa0: ngpPsgWriteRight(data); break;
-	case 0xa1: ngpPsgWriteLeft(data); break;
-	case 0xa2: M.psg.dacRight = data; break;
-	case 0xa3: M.psg.dacLeft = data; break;
+	case 0xa0: ngpPsgCatchUp(M.clock[NGP_CPU]); ngpPsgWriteRight(data); break;
+	case 0xa1: ngpPsgCatchUp(M.clock[NGP_CPU]); ngpPsgWriteLeft(data); break;
+	case 0xa2: ngpPsgCatchUp(M.clock[NGP_CPU]); M.psg.dacRight = data; break;
+	case 0xa3: ngpPsgCatchUp(M.clock[NGP_CPU]); M.psg.dacLeft = data; break;
 	case 0xb2: M.rtsDisable = data & 1; break;
 	case 0xb3: ngpInterruptSetEnable(NGP_NMI, BIT(data, 2)); break;
 	case 0xb4: case 0xb5: case 0xb6: case 0xb7: M.unknown[address - 0xb4] = data; break;
 	case 0xb8: // the T6W28 or the DACs
+		ngpPsgCatchUp(M.clock[NGP_CPU]);
 		if (data == 0x55) M.psg.enable = 1;
 		if (data == 0xaa) M.psg.enable = 0;
 		break;

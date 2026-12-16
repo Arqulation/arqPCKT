@@ -16,6 +16,7 @@
 // and the other parts caught up
 static inline void cpuStep(unsigned clocks) {
 	clocks <<= M.clockRate & 7;
+	ngp.cpuClocks += clocks;
 	ngpPrescalerStep(clocks);
 	ngpAdcStep(clocks);
 	ngpRtcStep(clocks);
@@ -71,11 +72,18 @@ static inline unsigned busSelect(uint32_t address) {
 static uint8_t regionRead(unsigned region, uint32_t address) {
 	address &= 0xffffff;
 	switch (region) {
-	case NGP_IO: return ngpReadIO((uint8_t) address);
+	case NGP_IO: ngp.volatileRead = true; return ngpReadIO((uint8_t) address);
 	case NGP_ROM: return ngp.bios[address & 0xffff];
 	case NGP_CRAM: return M.ram[address & 0x3fff];
-	case NGP_ARAM: return M.apu.ram[address & 0xfff];
-	case NGP_VRAM: return ngpKgeRead(address);
+	case NGP_ARAM:
+		ngp.volatileRead = true;
+		ngp.z80Changes++; // the Z80 waits while the CPU is there
+		return M.apu.ram[address & 0xfff];
+	case NGP_VRAM:
+		// The display's counters and status, which its events change (its others reach the CPU as
+		// interrupts, which are changes)
+		ngp.volatileRead |= (address & 0x3fff) == 0x0008 || (address & 0x3fff) == 0x0009 || (address & 0x3fff) == 0x0010;
+		return ngpKgeRead(address);
 	case NGP_CS0: return ngpFlashRead(0, address & 0x1fffff);
 	case NGP_CS1: return ngpFlashRead(1, address & 0x1fffff);
 	default: return 0x00;
@@ -84,6 +92,10 @@ static uint8_t regionRead(unsigned region, uint32_t address) {
 
 static void regionWrite(unsigned region, uint32_t address, uint8_t data) {
 	address &= 0xffffff;
+	ngp.changes++;
+	if (region == NGP_IO || region == NGP_ARAM) {
+		ngp.z80Changes++; // its RAM, port, lines or power
+	}
 	switch (region) {
 	case NGP_IO: ngpWriteIO((uint8_t) address, data); break;
 	case NGP_ROM: break; // ares's Readable ignores writes
@@ -244,6 +256,7 @@ static void interruptPoll(struct NgpInterrupt* i, uint8_t* vector, uint8_t* prio
 }
 
 void ngpInterruptsPoll(void) {
+	ngp.changes++;
 	M.pendingPriority = 0;
 	for (int n = NGP_INTERRUPTS - 1; n >= 0; n--) {
 		interruptPoll(&M.interrupts[n], &M.pendingVector, &M.pendingPriority);
@@ -371,6 +384,163 @@ static void interruptPower(unsigned which, uint8_t vector) {
 	i->edgeRising = 1;
 }
 
+// ---- not ares's: spin skipping
+//
+// Games and the BIOS wait in short loops for an interrupt, and the Z80's sound driver in one of its own.
+// Once a loop's head finds the CPU as it was there last time, with nothing it depends on changed since
+// and nothing read that changes by itself, each further time round is the same, a period of clocks
+// apart, until something changes. So the CPU's whole times round up to before the first thing that could
+// change anything (spinJump) are taken at once: the chip's counters moved on by their clocks, the CPU's
+// clock by them, and the Z80 run up to there first, its own loop taken the same way. The pictures and
+// sound are ares's.
+
+void ngpSpinReset(void) {
+	memset(&ngp.spinCpu, 0, sizeof ngp.spinCpu);
+	memset(&ngp.spinZ80, 0, sizeof ngp.spinZ80);
+	ngp.spinCpu.pc = 0xffffffffu;
+}
+
+static uint8_t addR(uint8_t r, uint8_t step) {
+	return (uint8_t) ((r & 0x80) | ((r + step) & 0x7f));
+}
+
+static inline bool cpuOnZ80Ram(void) {
+	return M.cpu.mar >= 0x7000 && M.cpu.mar <= 0x7fff; // the Z80 waits while it is
+}
+
+// The Z80 about to start an instruction. Its loop's head is where it was 32 instructions ago or since;
+// once that finds it as it was, with nothing it depends on changed and the CPU off its RAM all the while
+// (an access there is a change), each time round is the same. While it is run up to a skip's end, its
+// whole times round that fit are taken at once (and R moved on by what each adds).
+void ngpSpinZ80Head(void) {
+	__typeof__(ngp.spinZ80)* const z = &ngp.spinZ80;
+	struct Z80 now;
+	memcpy(&now, &M.z80, sizeof now);
+	uint8_t const r = now.ir.byte.lo;
+	now.ir.byte.lo = 0;
+	bool const same = z->valid && now.pc == z->z80.pc;
+	if (same && !cpuOnZ80Ram() && z->changes == ngp.z80Changes && z->nmiLine == M.apu.nmiLine &&
+		z->irqLine == M.apu.irqLine && z->portData == M.apu.portData && z->enable == M.apu.enable &&
+		!memcmp(&now, &z->z80, sizeof now)) {
+		uint64_t const period = M.clock[NGP_APU] - z->clock;
+		if (period) {
+			z->period = period;
+			z->rStep = (uint8_t) ((r - z->r) & 0x7f);
+			z->confirmed = true;
+		}
+		z->clock = M.clock[NGP_APU];
+		z->r = r;
+		z->since = 0;
+		if (ngp.spinProbe && z->confirmed && M.clock[NGP_APU] < ngp.spinTarget) {
+			uint64_t const times = (ngp.spinTarget - M.clock[NGP_APU] - 1) / z->period;
+			if (times) {
+				uint8_t const step = (uint8_t) ((times % 128) * z->rStep);
+				M.clock[NGP_APU] += times * z->period;
+				M.z80.ir.byte.lo = addR(M.z80.ir.byte.lo, step);
+				z->clock = M.clock[NGP_APU];
+				z->r = addR(r, step);
+			}
+		}
+		return;
+	}
+	if (z->valid && !same && ++z->since < 32) {
+		return;
+	}
+	memcpy(&z->z80, &now, sizeof now);
+	z->r = r;
+	z->nmiLine = M.apu.nmiLine;
+	z->irqLine = M.apu.irqLine;
+	z->portData = M.apu.portData;
+	z->enable = M.apu.enable;
+	z->changes = ngp.z80Changes;
+	z->clock = M.clock[NGP_APU];
+	z->since = 0;
+	z->valid = !cpuOnZ80Ram();
+	z->confirmed = false;
+}
+
+// Whole times round the CPU's loop, up to before the first thing that could change anything it depends
+// on: the display's next event, a timer's, the RTC's, the watchdog's or the A/D converter's. The Z80 is
+// run up to there first (the loop changes nothing it sees), but stopped before it would raise or lower
+// the CPU's interrupt: then only the times round that end by its clock there are taken, and the Z80 does
+// that once the CPU has passed it, as it would have.
+static bool spinJump(void) {
+	__typeof__(ngp.spinCpu)* const c = &ngp.spinCpu;
+	if (cpuOnZ80Ram()) {
+		return false;
+	}
+	uint64_t const cpu = M.clock[NGP_CPU], scalar = ngp.scalar[NGP_CPU], kge = M.clock[NGP_KGE];
+	if (kge <= cpu) {
+		return false;
+	}
+	uint64_t most = ngpClocksToEvent() - 1;
+	uint64_t const toKge = (kge - cpu - 1) / scalar; // the display runs once the CPU's clock passes its
+	most = toKge < most ? toKge : most;
+	uint64_t times = most / c->period;
+	if (!times) {
+		return false;
+	}
+	uint64_t const span = (uint64_t) c->period * scalar;
+	uint64_t const target = cpu + times * span;
+	if (M.clock[NGP_APU] < target) {
+		M.clock[NGP_CPU] = target;
+		ngp.spinTarget = target;
+		ngp.spinProbe = true;
+		ngp.spinStop = false;
+		while (M.clock[NGP_APU] < target && !ngp.spinStop) {
+			ngpApuRun();
+		}
+		ngp.spinProbe = false;
+		M.clock[NGP_CPU] = cpu;
+		if (ngp.spinStop) {
+			times = (M.clock[NGP_APU] - cpu) / span;
+		}
+	}
+	ngpUpdateNext();
+	if (!times) {
+		return false;
+	}
+	uint32_t const clocks = (uint32_t) (times * c->period);
+	ngpPrescalerStep(clocks);
+	ngpAdcStep(clocks);
+	ngpRtcStep(clocks);
+	ngpWatchdogStep(clocks);
+	ngp.cpuClocks += clocks;
+	ngp.spinSkips += times;
+	ngpStep(clocks);
+	return true;
+}
+
+// At an instruction's start: true when whole times round the loop were taken instead
+static bool spinSkip(void) {
+	__typeof__(ngp.spinCpu)* const c = &ngp.spinCpu;
+	uint32_t const pc = M.cpu.pc;
+	if (pc != c->pc) {
+		if (++c->since < 24) {
+			return false;
+		}
+	} else if (c->changes == ngp.changes && !ngp.volatileRead && !memcmp(&c->cpu, &M.cpu, sizeof M.cpu)) {
+		uint64_t const period = ngp.cpuClocks - c->clocks;
+		if (period) {
+			c->period = period < 0xffffffffu ? (uint32_t) period : 0;
+			c->confirmed = c->period != 0;
+		}
+		bool const jumped = c->confirmed && spinJump();
+		c->clocks = ngp.cpuClocks;
+		c->changes = ngp.changes;
+		c->since = 0;
+		return jumped;
+	}
+	c->pc = pc;
+	c->cpu = M.cpu;
+	c->changes = ngp.changes;
+	c->clocks = ngp.cpuClocks;
+	c->since = 0;
+	c->confirmed = false;
+	ngp.volatileRead = false;
+	return false;
+}
+
 // cpu.cpp: CPU::main, one turn of the CPU's loop
 
 void ngpCpuRun(void) {
@@ -392,6 +562,9 @@ void ngpCpuRun(void) {
 			M.pollPowerButtonSkipCounter = 6000; // half a second, about 30 frames of 198 lines
 		}
 		cpuStep(16);
+		return;
+	}
+	if (spinSkip()) {
 		return;
 	}
 	tlcsInstruction();

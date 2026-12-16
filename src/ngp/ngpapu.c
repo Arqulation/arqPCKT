@@ -166,40 +166,17 @@ static void psgSample(void) {
 	PSG.summed = 0;
 }
 
-// PSG::main and step: a sample, then the CPU and the Z80 caught up to it. It goes on until it hands over
-// to a part below it in the C stack (ngp.yieldTo).
-void ngpPsgRun(void) {
-	ngp.psgActive = true;
-	switch (PSG.stage) {
-	case 1: goto syncCpu;
-	case 2: goto syncApu;
-	default: break;
-	}
-	for (;;) {
+// PSG::main and step. Not ares's way, with ares's result: in ares the sound chip is a thread that makes a
+// sample, moves its clock on, and waits until the CPU and the Z80 have both passed it. What it makes
+// changes nothing else, so here it makes its samples only when something is about to change them (a
+// write to it, its DACs or its enable, ngpPsgCatchUp's callers) or the frame ends: all those ares's would
+// have made by then, each whose clock the part looking (the CPU, or the Z80 writing to it) has passed.
+// As both always run on past it in ares, that is the same as it being run whenever they pass it.
+void ngpPsgCatchUp(uint64_t until) {
+	while (CLOCK[NGP_PSG] < until) {
 		psgSample();
 		CLOCK[NGP_PSG] += ngp.scalar[NGP_PSG];
-	syncCpu:
-		if (CLOCK[NGP_CPU] < CLOCK[NGP_PSG]) {
-			PSG.stage = 1;
-			ngp.yieldTo = NGP_CPU;
-			break;
-		}
-	syncApu:
-		while (CLOCK[NGP_APU] < CLOCK[NGP_PSG]) {
-			if (ngp.apuActive) {
-				PSG.stage = 2;
-				ngp.yieldTo = NGP_APU;
-				goto out;
-			}
-			ngpApuRun();
-			if (ngp.yieldTo == NGP_CPU) {
-				PSG.stage = 2;
-				goto out;
-			}
-		}
 	}
-out:
-	ngp.psgActive = false;
 }
 
 void ngpPsgPower(void) {
@@ -214,8 +191,8 @@ void ngpPsgPower(void) {
 // ---- the Z80's thread (ngp/apu)
 
 // The Z80's step: its clock moves on, then the CPU and the sound chip are caught up to it (ares's
-// synchronize(cpu, psg)). "id" is where the event goes on from when it is run again; id + 1 is its wait
-// for the sound chip.
+// synchronize(cpu, psg)). "id" is where the event goes on from when it is run again; id + 1 was its wait
+// for the sound chip, which now makes its samples when needed.
 #define SYNC(id) \
 	/* fall through */ \
 case (id): \
@@ -223,10 +200,7 @@ case (id): \
 		yield((id), NGP_CPU); \
 	} \
 	/* fall through */ \
-case (id) + 1: \
-	while (CLOCK[NGP_PSG] < CLOCK[NGP_APU]) { \
-		syncPsg((id) + 1); \
-	}
+case (id) + 1: /* (the sound chip's wait, ngpPsgCatchUp) */
 
 #define STEP(clocks, id) \
 	CLOCK[NGP_APU] += ngp.scalar[NGP_APU] * (clocks); \
@@ -236,16 +210,6 @@ static __attribute__((noreturn)) void yield(unsigned stage, unsigned to) {
 	APU.stage = (uint8_t) stage;
 	ngp.yieldTo = (uint8_t) to;
 	__builtin_longjmp(ngp.apuYield, 1);
-}
-
-static void syncPsg(unsigned stage) {
-	if (ngp.psgActive) {
-		yield(stage, NGP_PSG);
-	}
-	ngpPsgRun();
-	if (ngp.yieldTo == NGP_CPU) {
-		yield(stage, NGP_CPU);
-	}
 }
 
 static inline bool replaying(void) {
@@ -293,9 +257,7 @@ static void eventStep(uint32_t clocks) {
 // before the CPU runs again, so it takes all the clocks at once up to the first where a sync would act.
 static uint32_t stalledClocks(void) {
 	uint64_t const apu = CLOCK[NGP_APU], scalar = ngp.scalar[NGP_APU];
-	uint64_t const toCpu = CLOCK[NGP_CPU] >= apu ? (CLOCK[NGP_CPU] - apu) / scalar + 1 : 1;
-	uint64_t const toPsg = CLOCK[NGP_PSG] >= apu ? (CLOCK[NGP_PSG] - apu) / scalar + 1 : 1;
-	uint64_t const n = toCpu < toPsg ? toCpu : toPsg;
+	uint64_t const n = CLOCK[NGP_CPU] >= apu ? (CLOCK[NGP_CPU] - apu) / scalar + 1 : 1;
 	return n > 0xffffffu ? 0xffffffu : (uint32_t) n;
 }
 
@@ -331,6 +293,7 @@ static void eventWrite(uint16_t address, uint8_t data) {
 		APU.at++;
 		return;
 	}
+	ngp.z80Changes++;
 	if (address <= 0x0fff) {
 		switch (APU.stage) {
 		case 0:
@@ -340,12 +303,24 @@ static void eventWrite(uint16_t address, uint8_t data) {
 		}
 		APU.ram[address] = data;
 	} else if (address == 0x4000) {
+		ngpPsgCatchUp(CLOCK[NGP_APU]);
 		ngpPsgWriteRight(data);
 	} else if (address == 0x4001) {
+		ngpPsgCatchUp(CLOCK[NGP_APU]);
 		ngpPsgWriteLeft(data);
 	} else if (address == 0x8000) {
 		APU.portData = data;
 	} else if (address == 0xc000) {
+		switch (APU.stage) {
+		case 0:
+			if (ngp.spinProbe) {
+				ngp.spinStop = true;
+				yield(3, NGP_CPU);
+			}
+			/* fall through */
+		case 3:
+			break;
+		}
 		ngpInterruptRaise(NGP_INT5);
 	}
 	finish();
@@ -357,7 +332,18 @@ static void eventOut(uint16_t address) {
 		APU.at++;
 		return;
 	}
+	ngp.z80Changes++;
 	if ((address & 0xff) == 0xff) {
+		switch (APU.stage) {
+		case 0:
+			if (ngp.spinProbe) {
+				ngp.spinStop = true;
+				yield(3, NGP_CPU);
+			}
+			/* fall through */
+		case 3:
+			break;
+		}
 		APU.irqLine = 0;
 		ngpInterruptLower(NGP_INT5);
 	}
@@ -401,6 +387,7 @@ static __attribute__((noinline, noreturn)) void apuLoop(void) {
 		if (APU.running) {
 			ngp.m.z80 = APU.start;
 		} else {
+			ngpSpinZ80Head();
 			APU.start = ngp.m.z80;
 			APU.running = 1;
 			APU.done = 0;
@@ -445,7 +432,7 @@ void ngpApuEnable(void) {
 
 void ngpApuLoaded(void) {
 	z80Loaded();
-	APU.stage = APU.stage <= 2 ? APU.stage : 0;
+	APU.stage = APU.stage <= 3 ? APU.stage : 0; // (3: past spin skipping's stop, ngpcpu.c)
 	if (APU.logged > sizeof APU.log || APU.logAt > APU.logged) {
 		APU.running = 0;
 	}

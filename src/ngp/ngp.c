@@ -31,7 +31,7 @@ enum { MIBIT = 0x20000 };
 void ngpUpdateNext(void) {
 	uint64_t next = UINT64_MAX;
 	for (unsigned t = 0; t < NGP_THREADS; t++) {
-		if (t != NGP_CPU && M.clock[t] < next) {
+		if (t != NGP_CPU && t != NGP_PSG && M.clock[t] < next) {
 			next = M.clock[t];
 		}
 	}
@@ -53,6 +53,7 @@ static void reduce(void) {
 }
 
 void ngpThreadRecreate(unsigned thread) {
+	ngpPsgCatchUp(M.clock[NGP_CPU]); // its clock as ares's would be
 	unsigned n = 0;
 	for (unsigned i = 0; i < NGP_THREADS; i++) {
 		if (M.order[i] != thread) {
@@ -78,11 +79,11 @@ void ngpThreadRecreate(unsigned thread) {
 void ngpCatchUp(void) {
 	for (unsigned i = 0; i < NGP_THREADS; i++) {
 		unsigned const t = M.order[i];
-		while (t != NGP_CPU && M.clock[t] < M.clock[NGP_CPU]) {
-			switch (t) {
-			case NGP_APU: ngpApuRun(); break;
-			case NGP_KGE: ngpKgeRun(); break;
-			default: ngpPsgRun(); break;
+		while ((t == NGP_APU || t == NGP_KGE) && M.clock[t] < M.clock[NGP_CPU]) {
+			if (t == NGP_APU) {
+				ngpApuRun();
+			} else {
+				ngpKgeRun();
 			}
 		}
 	}
@@ -108,6 +109,7 @@ void ngpRunFrame(uint16_t buttons) {
 	while (!ngp.runEnd) {
 		ngpCpuRun();
 	}
+	ngpPsgCatchUp(M.clock[NGP_CPU]);
 	reduce();
 }
 
@@ -219,6 +221,7 @@ void ngpUnload(void) {
 // System::power. What ares leaves as it was: the RAMs (the CPU's and the Z80's), the T6W28, the buttons'
 // latches and the parts' order in the scheduler's list.
 void ngpPower(void) {
+	ngpSpinReset();
 	// The BIOS's boot animation: a return in its place with Fast Boot, else the BIOS's own "ld"
 	ngp.bios[M.model == NGP_COLOR ? 0x530c : 0x4618] = ngp.fastBoot ? 0x0e : 0xf1;
 	ngpFlashPower();
@@ -617,6 +620,7 @@ bool ngpStateLoad(const uint8_t* data, size_t size) {
 	}
 	ngp.runEnd = false;
 	ngp.yieldTo = NGP_CPU;
+	ngpSpinReset();
 	ngpUpdateNext();
 	return true;
 }
