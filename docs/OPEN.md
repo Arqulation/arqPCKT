@@ -311,3 +311,73 @@ number of 8 to 15.
     and 0x2E, each mode/counter register's byte +2. ares takes 0x2E as DMAM3's byte +3, which
     nothing uses, so a byte's LDC can neither set nor read micro DMA channel 3's mode. 0x22, 0x26
     and 0x2A, and words and longs, agree.
+
+## The Neo Geo Pocket machine (`src/ngp`, ported from ares)
+
+`src/ngp` is ares's Neo Geo Pocket and Neo Geo Pocket Color (ares-emu/ares 0aafd85, `ares/ngp`, with
+the T6W28 from `component/audio`) in C, on Arqulators' TLCS-900/H and Z80. ares's threads become
+clocks kept the way its scheduler keeps them, so the parts take their turns in ares's order. The
+console runs its own BIOS, which the frontend gives. It is checked against ares itself, built out of
+tree and run headless with the same BIOS and the same buttons: the picture of every frame, the
+CPU's RAM at the end of every frame, and the sound as one stream, sample by sample, after ares's
+filter. That check builds the port with a copy of the Z80 that times HALT and NMI as ares does
+(entry 52). Over the Neo Geo Pocket and Color folders of a test handheld's library (146 games: the
+No-Intro sets with some fan translations and fixes), 3,000 frames each with scripted buttons, all 146
+match ares in every frame's picture and in the sound as one stream, with the check's build of the port
+taking the next run's buttons at the frame's end and setting the interrupt mask as ares does (entries
+56 and 57). The CPU's RAM at a frame's end differs in about 3% of the frames: those where ares's run
+ended inside an instruction the port finishes first (entry 56).
+
+The sources: **ares**'s code, Toshiba's TMP95C061 data book for the CPU chip's registers (which
+ares models, as the closest to the console's custom chip), and Toshiba's CPU900H manual.
+
+### Where the port isn't ares
+
+52. **The Z80's HALT and NMI.** The shared Z80 follows Zilog: a halted Z80 runs NOPs of 4 clocks and
+    counts R up, and an NMI waits 5 clocks before its push. ares's halted Z80 waits 1 clock and
+    leaves R alone, and its NMI pushes first. The machine uses the shared Z80; only the check against
+    ares builds the port with ares's timing.
+53. **Sound at 48 kHz.** The sound chip makes a sample every 32 clocks (192 kHz), which ares filters
+    (a 20 Hz high-pass) and resamples to the host's rate. The core filters the same way and averages
+    each 4 samples into one at 48 kHz.
+54. **Samples in a frame.** The sound as one stream is ares's, sample by sample, but in the first
+    few frames after the Z80 starts each frame can hold a few samples more or fewer than ares's
+    (up to 12 either way): the sound chip is caught up when the Z80 or the CPU next touches it, as in
+    ares, and the frame's end can fall on either side of that. The port's last run can end a sample
+    later (entry 56).
+55. **The button layout**: A and B on the frontend's B and A (the WonderSwan's layout), Option on
+    Start, Power on Select. The core also presses Power for the player when the BIOS waits for it at
+    start, as ares does.
+56. **Where a run ends, and when the buttons are read.** ares's run ends at the frame's end, as the
+    display gets to line 152, inside the CPU's step in which it does, and does the rest of that
+    instruction (or of the interrupt it was taking) in the next run. arqPCKT's run ends there too, but
+    finishes the instruction first, then reads the buttons at the start of the next run, the
+    WonderSwan's way (entry 30 and its Decided note). A block instruction (LDIR, LDDR, CPIR, CPDR) can
+    outlast a frame (a clear of 11 KiB does): it stops after the step in which the frame ends and goes
+    on first thing in the next run, taking no interrupt before that, as ares's does (Arqulators'
+    TLCS_PAUSE). The machine runs the same; only the RAM at a frame's end differs, in the frames where
+    the finished instruction wrote. The check against ares has its build of the port take the next
+    run's buttons at the frame's end, where ares's next run would have them.
+57. **The interrupt mask on taking an interrupt.** The TMP95C061 data book (3.3): the mask is set one
+    higher than the accepted interrupt's level (7 stays 7). The port does that. ares sets it from the
+    interrupt pending once the entry's pushes are done, so when another comes in during them (the
+    display's vblank, in 40 of the 146 games), the mask gets the newcomer's level: with a level 5
+    interrupt taken and a level 4 one arriving, ares's mask is 5, the port's 6. The check against ares
+    has its build of the port do as ares does.
+
+### Where ares and other sources disagree
+
+The port keeps each of these as ares has it.
+
+58. **CAP3 and CAP4 (0x44-0x47)**: ares reads CAP3's low byte at 0x44 and 0x46, and CAP4's high
+    byte at 0x45 and 0x47, so neither capture can be read whole. The TMP95C061 data book's register map
+    would settle it; in the copy here the map is a picture, not read yet.
+59. **PA3**: ares writes PA3 only when PA2 is a port (PA2's mode, not PA3's).
+60. **Timer 3's match in the 16-bit mode**: ares clears timer 3's counter there, but timer 0's
+    (the lower one) in timers 0 and 1's. The TMP95C061 data book says timers 2 and 3 work as timers
+    0 and 1 do, so one of ares's two is likely wrong.
+61. **The real-time clock's month length** is looked up by the day's BCD value, not the month's.
+62. **The real-time clock's year** never wraps from 99 to 0 (ares tests the ones digit against 0x99).
+63. **The T6W28 at power on**: ares sets it up once, when the machine is made, and its power on
+    leaves it as it was; a game started after a reset hears the chip as the last left it. Unknown on
+    hardware.
