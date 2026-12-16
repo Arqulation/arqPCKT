@@ -129,9 +129,39 @@ static size_t cartridgeSize(size_t size) {
 	return 0;
 }
 
+// Dumps shorter than their cartridges: each file, by its CRC-32 and length, and the cartridge it came from.
+// The BIOS turns a game's block numbers into addresses from the chip's size, read at start, so on the
+// file's own size their saves erase or write the game's own code (OPEN.md 67). The first two are ares's
+// loader's (it matches them by SHA-256); the core's probe of every game's flash found the other two.
+static const struct ShortDump {
+	uint32_t crc, length, cartridge;
+} shortDumps[] = {
+	{ 0xadd4fdffu, 4 * MIBIT, 8 * MIBIT },  // a puzzle game (ares's)
+	{ 0x78acdbcbu, 4 * MIBIT, 16 * MIBIT }, // a prize machine's controller program (ares's)
+	{ 0xa0c26f9bu, 4 * MIBIT, 8 * MIBIT },  // a pachi-slot game, whose other release is 8 Mbit
+	{ 0x22c07c25u, 4 * MIBIT, 8 * MIBIT },  // a board game, which writes its save at 0x80000
+};
+
+static uint32_t crc32Of(const uint8_t* data, size_t size) {
+	uint32_t crc = 0xffffffffu;
+	for (size_t i = 0; i < size; i++) {
+		crc ^= data[i];
+		for (int k = 0; k < 8; k++) {
+			crc = crc >> 1 ^ (0xedb88320u & (0u - (crc & 1)));
+		}
+	}
+	return ~crc;
+}
+
 bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t fileSize, const uint8_t* bios, size_t biosSize) {
 	ngpUnload();
-	size_t const romSize = cartridgeSize(fileSize);
+	size_t romSize = cartridgeSize(fileSize);
+	for (unsigned i = 0; i < sizeof shortDumps / sizeof *shortDumps; i++) {
+		if (fileSize == shortDumps[i].length && crc32Of(rom, fileSize) == shortDumps[i].crc) {
+			romSize = shortDumps[i].cartridge;
+			break;
+		}
+	}
 	size_t const first = romSize < 16 * MIBIT ? romSize : 16 * MIBIT;
 	if (biosSize != 0x10000 || fileSize == 0 || !romSize) {
 		return false;

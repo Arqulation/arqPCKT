@@ -420,14 +420,15 @@ ares models, as the closest to the console's custom chip), and Toshiba's CPU900H
     whose battery ran out.
 67. **Files smaller than a cartridge** go on the smallest one that holds them, the rest erased, as
     ares's loader (not its machine) does: one chip of 4, 8 or 16 Mbit, or 16 and then 4, 8 or 16.
-    None of the 146 needs it. **Shorter dumps** (Jake's to decide): four files in the set hold 4 Mbit
-    of games whose cartridges are larger, two of which ares's loader lengthens by their hashes (to 8
-    and 16 Mbit). The BIOS turns a game's block numbers into addresses from the chip's ID, read at
-    start, so on a 4 Mbit chip their saves erase or write the game's own code, or go past the chip's
-    end (an 8 Mbit chip's block 8 is at 0x80000, where one of them then writes directly; on 4 Mbit it
-    is at 0x78000). The core loads them as 4 Mbit for now. A write past the end can't fix it as it
-    happens, since the BIOS has already used the wrong size, so the cartridge's size has to be known
-    at load.
+    None of the 146 needs it. **Shorter dumps** (Jake, 2026-12-16: a table is fine where it puts right a
+    wrong description of the hardware): four files in the set hold 4 Mbit of games whose cartridges are
+    larger. The BIOS turns a game's block numbers into addresses from the chip's ID, read at start, so
+    on a 4 Mbit chip their saves erase or write the game's own code, or go past the chip's end (an 8
+    Mbit chip's block 8 is at 0x80000, where one of them then writes directly; on 4 Mbit it is at
+    0x78000). A write past the end can't settle it as it happens, since the BIOS has already used the
+    wrong size. So the core keeps a table of them, by CRC-32 and length, with their cartridges' sizes,
+    and puts each on its own: two are ares's loader's (8 and 16 Mbit), the other two (8 Mbit each) the
+    probe of every game's flash found.
 
 ### Where ares and other sources disagree
 

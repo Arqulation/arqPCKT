@@ -288,7 +288,8 @@ struct Ngp {
 extern struct Ngp ngp;
 
 // The game (both chips' contents back to back) and the BIOS are copied, the game onto the smallest
-// cartridge that holds it (ares's loader: 4, 8 or 16 Mbit, or 16 and 4, 8 or 16), the rest erased. False
+// cartridge that holds it (ares's loader: 4, 8 or 16 Mbit, or 16 and 4, 8 or 16), or a dump known to be
+// shorter than its cartridge onto that cartridge's size, the rest erased. False
 // for a BIOS that isn't 64 KiB or a game that is empty or larger than 32 Mbit.
 bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t romSize, const uint8_t* bios, size_t biosSize);
 void ngpUnload(void);
