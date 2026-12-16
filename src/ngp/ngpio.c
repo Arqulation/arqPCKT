@@ -760,11 +760,19 @@ uint8_t ngpReadIO(uint8_t address) {
 	case 0x3f: // MAMR1
 		data = (uint8_t) ((M.bus[NGP_CS1].mask >> 8 & 3) | (M.bus[NGP_CS1].mask >> 16 & 0x3f) << 2);
 		break;
-	// CAP3 and CAP4: ares reads CAP3's low byte, CAP4's high byte, CAP3's low byte and CAP4's high byte
+#ifndef NGP_ARES
+	// Not ares's, provisionally (OPEN.md 58): CAP3L, CAP3H, CAP4L, CAP4H, as the data book's map has them
+	// (Table 5). ares read CAP3's low byte at 0x44 and 0x46 and CAP4's high byte at 0x45 and 0x47.
+	case 0x44: data = (uint8_t) M.t5.captureA; break; // CAP3
+	case 0x45: data = (uint8_t) (M.t5.captureA >> 8); break;
+	case 0x46: data = (uint8_t) M.t5.captureB; break; // CAP4
+	case 0x47: data = (uint8_t) (M.t5.captureB >> 8); break;
+#else
 	case 0x44: data = (uint8_t) M.t5.captureA; break;
 	case 0x45: data = (uint8_t) (M.t5.captureB >> 8); break;
 	case 0x46: data = (uint8_t) M.t5.captureA; break;
 	case 0x47: data = (uint8_t) (M.t5.captureB >> 8); break;
+#endif
 	case 0x48: data = (uint8_t) (M.t5.mode | M.t5.clearOnCompareB << 2 | M.t5.captureMode << 3 | 1 << 5); break;
 	case 0x49: // T5FFCR
 		data = (uint8_t) (3 | M.ff6.flipOnCompareA << 2 | M.ff6.flipOnCompareB << 3 | M.ff6.flipOnCaptureA << 4 |
