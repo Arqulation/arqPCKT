@@ -250,7 +250,8 @@ bool ngpStateLoad(const uint8_t* data, size_t size) {
 	M.psg.noise.volumeLeft &= 15;
 	M.psg.noise.volumeRight &= 15;
 	M.kge.stage = M.kge.stage <= 2 ? M.kge.stage : 0;
-	M.kge.x = M.kge.x < NGP_WIDTH ? M.kge.x : 0;
+	M.kge.vlines = M.kge.vlines < 152 ? 152 : M.kge.vlines; // as a write leaves it: else no frame would end
+	M.kge.x = M.kge.x <= NGP_WIDTH ? M.kge.x : 0; // NGP_WIDTH once a line's pixels are done
 	M.kge.y = M.kge.y < NGP_HEIGHT ? M.kge.y : 0;
 	M.kge.window.color &= 7;
 	M.kge.backgroundColor &= 7;
@@ -289,6 +290,16 @@ bool ngpStateLoad(const uint8_t* data, size_t size) {
 		}
 	}
 	M.adc.channel &= 3;
+	// The parts' clocks as reduce leaves them (the least, less its uniqueID, 0), none more than four frames
+	// of 256 lines ahead: else one could wait 2^63 clocks for another. A saved state is already so.
+	for (unsigned t = 0; t < NGP_THREADS; t++) {
+		M.clock[t] = M.clock[t] < t ? t : M.clock[t];
+	}
+	reduce();
+	uint64_t const ahead = 4 * 256 * 515 * ngp.scalar[NGP_KGE];
+	for (unsigned t = 0; t < NGP_THREADS; t++) {
+		M.clock[t] = M.clock[t] - t > ahead ? t + ahead : M.clock[t];
+	}
 	ngp.runEnd = false;
 	ngp.yieldTo = NGP_CPU;
 	ngpUpdateNext();
