@@ -7,6 +7,8 @@
 // frame's picture and, at the end, of all the sound, and writes the last picture as a PPM. PCKT_BIOS
 // names a folder holding the system's BIOS files under MAME's names (ngp_bios.ngp, ngpcbios.rom,
 // bios.min, d78c11agf_e19.u1, internal.bin and external.bin): copies, never a folder with saves in it.
+// PCKT_INPUT holds buttons as "first-last:bits,..." (frames, and pckt.h's bits in hex), and
+// "every N held:bits" presses those bits for "held" frames in each N.
 #include "pckt.h"
 
 #include <stdio.h>
@@ -67,7 +69,22 @@ int main(int argc, char** argv) {
 	free(bios[1]);
 	unsigned long const frames = strtoul(argv[2], NULL, 10);
 	uLong sound = crc32(0, Z_NULL, 0);
+	const char* const input = getenv("PCKT_INPUT");
 	for (unsigned long f = 0; f < frames; f++) {
+		pckt.buttons = 0;
+		for (const char* at = input; at && *at;) {
+			unsigned long first = 0, last = 0, bits = 0;
+			int used = 0;
+			if (sscanf(at, "every %lu %lu:%lx%n", &first, &last, &bits, &used) == 3) {
+				pckt.buttons |= first && f % first < last ? (uint16_t) bits : 0;
+			} else if (sscanf(at, "%lu-%lu:%lx%n", &first, &last, &bits, &used) == 3) {
+				pckt.buttons |= f >= first && f <= last ? (uint16_t) bits : 0;
+			} else {
+				break;
+			}
+			at += used;
+			at += *at == ',';
+		}
 		pcktRunFrame(&pckt);
 		uLong const picture = crc32(0, (const Bytef*) pckt.picture, (uInt) (info->width * info->height * sizeof(uint32_t)));
 		sound = crc32(sound, (const Bytef*) pckt.sound, (uInt) (pckt.soundFrames * 2 * sizeof(int16_t)));
