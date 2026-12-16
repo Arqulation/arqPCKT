@@ -9,14 +9,15 @@ written; docs/OPEN.md has every place the code and a source disagree, for Jake t
 |---|---|---|---|
 | NEC V30MZ | Arqulators main | fuzzed against ares; NEC's manual; two test suites | yes |
 | WonderSwan, Color, SwanCrystal, Pocket Challenge V2 | arqPCKT main | every set against ares | yes |
-| Toshiba TLCS-900/H | Arqulators branch `tlcs900h` (4792211) | see below | not yet |
-| Neo Geo Pocket and Color | arqPCKT branch `ngp` (00a6f7f) | builds without warnings | no: never run |
+| Toshiba TLCS-900/H | Arqulators branch `tlcs900h` (3b9ee35) | see below | not yet |
+| Neo Geo Pocket and Color | arqPCKT branch `ngp` (ec57dc6) | boots and plays; matches ares in 146 games | not yet: sanitizers, Jake's decisions |
 | Pokémon Mini, Game Master, Game.com | arqPCKT main | load their files, black screen | no |
 
 The TLCS-900/H:
 
 - Done: the same registers, clocks and bus accesses as ares built out of tree over 8 random seeds on
-  x86-64 and AArch64. The CMake test pins one seed's end state.
+  x86-64 and AArch64, and still with block instructions paused every third step (TLCS_PAUSE). The
+  CMake test pins one seed's end state.
 - Done: 1515 checks of clocks and flags against Toshiba's CPU900H manual pass. In 51 more, Toshiba
   differs from ares, and the core keeps ares's (docs/OPEN.md entries 39-51).
 - Not done: the sanitizer runs (ASan and UBSan) of its fuzz and save-state tests. They were cancelled
@@ -24,28 +25,19 @@ The TLCS-900/H:
 
 ## Next: the Neo Geo Pocket (milestone 5)
 
-1. **First runs.** Boot both BIOSes and a few games on the mini PC, and look at the pictures. The kit
-   is ready: `pcktrun`, BIOS copies and three games.
-2. **A reference build of ares.** Its NGP built outside the repository, like the WonderSwan's: a hook
-   on its sound stream, buttons read where the run ends, and a copy of the Z80 with ares's own HALT
-   and NMI timing. The shared Z80 follows Zilog there instead.
-3. **Every NGP and NGPC set against ares.** Pictures and sound frame by frame, fixed until they are
-   the same or each difference is explained.
+1. **First runs.** Done 2026-12-15: both BIOSes run their first-boot setup and logo, and games play
+   on both models (on the Classic 6, since the mini PC was off).
+2. **A reference build of ares.** Done: its NGP built outside the repository, with a hook on its sound
+   stream, the CPU's instruction and interrupt traces, and a copy of the Z80 with ares's HALT and NMI
+   timing.
+3. **Every NGP and NGPC set against ares.** Done 2026-12-16: all 146 games match in every frame's
+   picture and in the sound as one stream, 3,000 frames each. Two fixes on the way: a block
+   instruction that outlasts a frame stops at the frame's end (Arqulators `tlcs900h` 3b9ee35), and the
+   check takes the buttons where ares does. The interrupt mask follows Toshiba, not ares (OPEN.md 57).
 4. **Sanitizers.** The TLCS-900/H kit, and the NGP with crafted save states.
-5. **docs/OPEN.md for the NGP.** Where the port follows ares against the hardware or the manuals, and
-   what isn't ares:
-   - ares's quirks kept as they are:
-     - the CAP3 and CAP4 reads;
-     - PA3 written under PA2's mode;
-     - the clock's month length looked up by the day;
-     - the year that never wraps;
-     - T2's mode 2 clearing T3;
-     - the T6W28 not reset by power.
-   - Frontend choices:
-     - the sound averaged from 192 kHz to 48 kHz;
-     - where a run ends;
-     - the button layout.
+5. **docs/OPEN.md for the NGP.** Done: entries 52-63 on the `ngp` branch.
 6. **Jake's decisions:**
+   - The interrupt mask on taking an interrupt: Toshiba's rule (the port now) or ares's (OPEN.md 57).
    - The 51 TLCS-900/H differences: follow Toshiba, as the V30MZ follows NEC, or keep ares's.
    - Saves: the whole flash (up to 4 MiB, as ares saves it) or only the blocks a game writes.
    - States: these carry the whole flash too, which is slow for run-ahead.
