@@ -197,6 +197,8 @@ static void busWrite(unsigned size, uint32_t address, uint32_t data) {
 
 #define tlcs (ngp.m.cpu)
 #define TLCS_STEP(clocks) cpuStep(clocks)
+// A block instruction stops between steps at the frame's end, so a run never passes two (ngpCpuRun)
+#define TLCS_PAUSE() ngp.runEnd
 #define TLCS_WIDTH(address) busWidth(address)
 #define TLCS_SPEED(size, address) busSpeed((size), (address))
 #define TLCS_READ(size, address) busRead((size), (address))
@@ -370,6 +372,12 @@ static void interruptPower(unsigned which, uint8_t vector) {
 // cpu.cpp: CPU::main, one turn of the CPU's loop
 
 void ngpCpuRun(void) {
+	// A block instruction a frame's end stopped (TLCS_PAUSE) goes on first: ares's run ends inside it, and
+	// its next run goes on with it before anything else
+	if (M.cpu.repeat) {
+		tlcsInstruction();
+		return;
+	}
 	if (interruptsFire()) {
 		M.cpu.halt = 0;
 		return;
