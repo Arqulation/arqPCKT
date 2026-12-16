@@ -222,3 +222,224 @@ Neither changes how the machine runs.
 38. **SND_HYPER_CHAN_CTRL (0x6B) bit 4**: ares checks it in the read, where it can't be set, to reset
     the Hyper Voice channel, so the reset never happens; writing the bit does nothing either. The
     port leaves the dead check out. What writing bit 4 does on hardware is unknown here.
+
+## The TLCS-900/H (Arqulators `cpu/tlcs900`, ported from ares)
+
+`cpu/tlcs900` is ares's TLCS-900/H (ares-emu/ares 0aafd85, `ares/component/processor/tlcs900h`) in
+C, for the Neo Geo Pocket and Pocket Color. It is checked against ares itself, built out of tree and
+run in the same fuzzing machine (Arqulators' `tests/tlcs900fuzz.c`): over eight seeds of a million
+instructions, on x86-64 and on AArch64, every register, memory access and clock is the same.
+
+The source: **Toshiba**'s TLCS-900/H CPU manual (CPU900H, 2001-03-16): Appendix A's page for each
+instruction, Appendix B's instruction lists (states and flags), Appendix C's code maps. Arqulators'
+`tests/tlcs900test.c` checks each clock and flag against it, and each entry below at the core's, so
+a change to the core shows.
+
+Clocks are 2 a state (Toshiba: 1 state is 100 ns at 20 MHz). They are counted from an instruction's
+start to the next one's, the 4-byte queue full before it, on a 16-bit bus whose every access takes 1
+state, as ares's Neo Geo Pocket bus has it with no waits; a branch's count takes in the first fetch
+where it lands.
+
+Jake confirmed it on 2026-12-16: the core takes the V30MZ's rule (Decided above):
+where Toshiba's manual is plain and ares differs, it follows Toshiba, each place marked "Not ares's"
+in `tlcs900.inc`. That settles 41-43, 45-48, 50 and 51. Where what Toshiba's text takes in is itself
+the question, it stays as ares until a hardware test: the queue's fetches in 39 and 40, the
+interrupt's count in 44 (as the V30MZ's entry 9), and DAA's H in 49. Built with `TLCS_ARES`, the core
+does what ares does in all of them, which is how it is still checked against ares (the fuzz's line
+for that build is ares's).
+
+### Where the tests agree with the core
+
+- **Clocks**: 440 of the 465 forms and counts timed (every form in Appendix B, both counts of those
+  that branch, the addressing modes, the shifts by 4, 8 and 16), all but entries 39, 40 and 44 (with
+  `TLCS_ARES`, 427: all but 39-45).
+- **Flags and results**: ADD ADC SUB SBC AND XOR OR CP (every byte pair, words and longs on edge and
+  random values), INC and DEC (registers and memory), NEG, CPL, DAA after an addition, the eight
+  rotates and shifts by #4 and by A, BIT, RES, SET, CHG, LDCF, ANDCF, ORCF, XORCF, STCF by #4, BS1F,
+  BS1B, RCF, SCF, CCF, ZCF, CPI, CPD, LDI, LDD, LDIR, MUL, MULS, the divides' results, MULA, RLD,
+  RRD, MINC, and the instructions Toshiba gives no flag changes: all but entry 49 (with `TLCS_ARES`,
+  all but 46-51). Toshiba's
+  undefined flags (H in a long's arithmetic, V in a long's logic and shifts, S and V after BIT and
+  TSET, H after CCF and ZCF) aren't checked; the core gives 0 for them.
+
+Where Toshiba says nothing, the core does what ares does: the codes Appendix C leaves blank
+(undefined) and its two dummy codes, 01 and 04 ("do not use"), take the interrupt at vector
+0xFFFF08, as SWI 2; a divide's register after V is set; a byte's BIT, LDCF and the like by a bit
+number of 8 to 15.
+
+### Clocks
+
+39. **Instructions of 5 or 6 bytes**: LD R,#32 (Toshiba 10, the core 12), LD r,#32 (12, 14), LDAR
+    (14, 16), the eight r,#32 operations (12, 14), LDX (16, 18). The queue holds 4 bytes; the core,
+    as ares, fetches the rest from the emptied queue before the instruction's own clocks start, 2
+    clocks a word, where Toshiba's counts have them fetched as it runs. Instructions of 4 bytes or
+    fewer agree.
+40. **Block repeats**: LDIR and LDDR, 7n + 1 states for n transfers (14n + 2 clocks); the core 18n +
+    2, each transfer's 14 with its read and write on top, where Toshiba's 7 states take them in.
+    CPIR, 6n + 1 (12n + 2); the core 16n + 2. CPDR the same; the core 16n + 4 (ares waits 2 more
+    before it). LDI, LDD, CPI and CPD agree.
+41. **Calls and returns** (now Toshiba's; "the core" below is the `TLCS_ARES` build),
+    each 2 clocks over Toshiba: CALL #16 (18, 20), CALL #24 (20, 22), CALR (20, 22), CALL cc,mem
+    taken (24, 26), RET (18, 20), RET cc taken (24, 26), RETD (22, 24), RETI (24, 26). PUSH and POP
+    of a long and the jumps agree, so the 2 is neither the stack's long access nor the fetch where
+    it lands.
+42. **JP #24** (now Toshiba's; "the core" below is the `TLCS_ARES` build): Toshiba 12
+    (6 states); the core 10, as JP #16 (ares waits 8 for both).
+43. **POP r of a long** (now Toshiba's; "the core" below is the `TLCS_ARES` build):
+    Toshiba 14, the core 16 (bytes and words agree). **STCF A,(mem)**: Toshiba 14, the core 16 (STCF
+    #3,(mem) agrees). **MULA**: Toshiba 38, the core 42.
+44. **Interrupts**: Toshiba 18 states (36 clocks) for an interrupt taken (push PC, push SR, set IFF
+    and INTNEST, jump through the vector), and 19 (38) for SWI. The core waits 34, then pushes PC
+    and SR (6), reads the vector (4) and fetches where it lands (2): 46 for both. As with the
+    V30MZ's (entry 9), the question is what Toshiba's count takes in.
+
+Over the same 146 games, Toshiba's clocks (41-43, 45) change every game's pictures and sound from the
+BIOS's start on (frames 56 to 64), as the calls and returns take 2 clocks less.
+
+45. **Micro DMA, a long's transfer** (now Toshiba's; "the core" below is the
+    `TLCS_ARES` build): Toshiba 12 states (24 clocks); the core 20 (6, 2, the read's 4, 4, the
+    write's 4). Bytes and words (16) and the counter mode (10) agree.
+
+### Behaviour
+
+46. **TSET** (now Toshiba's; "the core" below is the `TLCS_ARES` build): Toshiba sets
+    Z to the bit inverted, as BIT does ("Z ← not r<#4>"); the core, as ares, to the bit itself.
+    Every case differs.
+47. **DIV and DIVS's V** (now Toshiba's; "the core" below is the `TLCS_ARES` build):
+    Toshiba sets V for a divisor of 0 or a quotient too wide for the result's half. The core, as
+    ares: DIV sets it only for a divisor of 0 (a quotient that doesn't fit is cut to the half, with
+    V 0); DIVS for a divisor of 0 or a remainder below 0 (so -7 ÷ 2 sets it), and not for a quotient
+    that doesn't fit. Of the 146 games, 18 read V after a divide and run differently with Toshiba's
+    (four families: a submarine game, a tile-matching puzzle, a series of slot-machine games, a maze
+    game); every frame compared shows the same screen in both, with a fade's timing, a few positions
+    or a puzzle's shuffle differing. The other entries of this section change none of them.
+48. **STCF A,r and STCF A,(mem)** (now Toshiba's; "the core" below is the `TLCS_ARES`
+    build): Toshiba takes the bit's number from A's low 4 bits, and a byte's 8 to 15 leave it as it
+    is. The core, as ares, takes A's low 6 bits and stores nothing when that's past the operand:
+    with A 0x13, Toshiba stores bit 3, the core nothing. LDCF, ANDCF, ORCF and XORCF by A take the
+    low 4 bits, as Toshiba.
+49. **DAA's H after a subtraction**: Toshiba: "1 is set if a carry from bit 3 to bit 4 occurs as a
+    result of the operation". Its table adjusts after a subtraction by adding FA or 9A, which
+    carries from bit 3 for a low digit of 6 to F; the core, as ares, sets H when bit 4 changes, a
+    borrow, which is 0 there (half of the subtraction rows' cases). Toshiba may mean the borrow;
+    unknown on hardware. After an addition the two agree.
+50. **MDEC1, MDEC2 and MDEC4** (now Toshiba's; "the core" below is the `TLCS_ARES`
+    build): Toshiba: if r mod # is 0, r + (# - k), else r - k (# the power of two, k 1, 2 or 4). The
+    core, as ares, wraps when r mod # is # - k instead: from the buffer's start it steps out below
+    it, and from its last element it jumps past its end. MINC agrees (registers that are multiples
+    of k; Toshiba's definition reaches the others too, untested).
+51. **LDC to DMAM3 in bytes (control register 0x2E)** (now Toshiba's; "the core"
+    below is the `TLCS_ARES` build): Toshiba's map has DMAM0-3 at 0x22, 0x26, 0x2A and 0x2E, each
+    mode/counter register's byte +2. ares takes 0x2E as DMAM3's byte +3, which nothing uses, so a
+    byte's LDC can neither set nor read micro DMA channel 3's mode. 0x22, 0x26 and 0x2A, and words
+    and longs, agree.
+
+## The Neo Geo Pocket machine (`src/ngp`, ported from ares)
+
+`src/ngp` is ares's Neo Geo Pocket and Neo Geo Pocket Color (ares-emu/ares 0aafd85, `ares/ngp`, with
+the T6W28 from `component/audio`) in C, on Arqulators' TLCS-900/H and Z80. ares's threads become
+clocks kept the way its scheduler keeps them, so the parts take their turns in ares's order. The
+console runs its own BIOS, which the frontend gives. It is checked against ares itself, built out of
+tree and run headless with the same BIOS and the same buttons: the picture of every frame, the
+CPU's RAM at the end of every frame, and the sound as one stream, sample by sample, after ares's
+filter. That check builds the port with a copy of the Z80 that times HALT and NMI as ares does
+(entry 52). Over the Neo Geo Pocket and Color folders of a test handheld's library (146 games: the
+No-Intro sets with some fan translations and fixes), 3,000 frames each with scripted buttons, all 146
+match ares in every frame's picture and in the sound as one stream, with the check's build of the port
+taking the next run's buttons at the frame's end, setting the interrupt mask as ares does (entries
+56 and 57), and built with `TLCS_ARES` and `NGP_ARES` (the TLCS-900/H's entries above, and 58). The CPU's RAM at a frame's end differs in about 3% of the frames: those where ares's run
+ended inside an instruction the port finishes first (entry 56).
+
+The sources: **ares**'s code, Toshiba's TMP95C061 data book for the CPU chip's registers (which
+ares models, as the closest to the console's custom chip), and Toshiba's CPU900H manual.
+
+### Where the port isn't ares
+
+52. **The Z80's HALT and NMI.** The shared Z80 follows Zilog: a halted Z80 runs NOPs of 4 clocks and
+    counts R up, and an NMI waits 5 clocks before its push. ares's halted Z80 waits 1 clock and
+    leaves R alone, and its NMI pushes first. The machine uses the shared Z80; only the check against
+    ares builds the port with ares's timing.
+53. **Sound at 48 kHz.** The sound chip makes a sample every 32 clocks (192 kHz), which ares filters
+    (a 20 Hz high-pass) and resamples to the host's rate. The core filters the same way and averages
+    each 4 samples into one at 48 kHz.
+54. **Samples in a frame.** The sound as one stream is ares's, sample by sample, but in the first
+    few frames after the Z80 starts each frame can hold a few samples more or fewer than ares's
+    (up to 12 either way): the sound chip is caught up when the Z80 or the CPU next touches it, as in
+    ares, and the frame's end can fall on either side of that. The port's last run can end a sample
+    later (entry 56).
+55. **The button layout**: A and B on the frontend's B and A (the WonderSwan's layout), Option on
+    Start, Power on Select. The core also presses Power for the player when the BIOS waits for it at
+    start, as ares does.
+56. **Where a run ends, and when the buttons are read.** ares's run ends at the frame's end, as the
+    display gets to line 152, inside the CPU's step in which it does, and does the rest of that
+    instruction (or of the interrupt it was taking) in the next run. arqPCKT's run ends there too, but
+    finishes the instruction first, then reads the buttons at the start of the next run, the
+    WonderSwan's way (entry 30 and its Decided note). A block instruction (LDIR, LDDR, CPIR, CPDR) can
+    outlast a frame (a clear of 11 KiB does): it stops after the step in which the frame ends and goes
+    on first thing in the next run, taking no interrupt before that, as ares's does (Arqulators'
+    TLCS_PAUSE). The machine runs the same; only the RAM at a frame's end differs, in the frames where
+    the finished instruction wrote. The check against ares has its build of the port take the next
+    run's buttons at the frame's end, where ares's next run would have them.
+57. **The interrupt mask on taking an interrupt** (under the V30MZ's rule, which Jake confirmed on
+    2026-12-16). The TMP95C061 data book (3.3): the mask is set one
+    higher than the accepted interrupt's level (7 stays 7). The port does that. ares sets it from the
+    interrupt pending once the entry's pushes are done, so when another comes in during them (the
+    display's vblank, in 40 of the 146 games), the mask gets the newcomer's level: with a level 5
+    interrupt taken and a level 4 one arriving, ares's mask is 5, the port's 6. The check against ares
+    has its build of the port do as ares does.
+
+58. **CAP3 and CAP4 (0x44-0x47)** (as 57): the TMP95C061 data book's register map
+    (Table 5) has CAP3L, CAP3H, CAP4L and CAP4H there, and the port reads them so. ares reads CAP3's
+    low byte at 0x44 and 0x46, and CAP4's high byte at 0x45 and 0x47, so neither capture can be read
+    whole. Built with `NGP_ARES`, the port reads them as ares does.
+
+64. **Saves** (Jake, 2026-12-16: only what the game wrote, not the game). ares saves the whole flash, up
+    to 4 MiB with the game in it. The core keeps what differs from the game as loaded, in NeoPop's flash
+    file, which RACE writes as `<game>.ngf` and Mednafen as `<game>.flash`: a header, then blocks of
+    a bus address, a length and the bytes. It writes `<game>.ngf` in the frontend's save folder two
+    seconds after the game last wrote its flash, and at reset and unload; it reads that file at load,
+    or Mednafen's if there is none. The lengths stay under 32 KiB and the blocks under 33, so NeoPop's
+    16-bit lengths and RACE's limit of 35 blocks both read it. Over 146 games run 20,000 frames with
+    scripted buttons, 71 wrote nothing that stayed, 60 kept under 5 KB, 13 up to 64 KB and two
+    124 KB (erased blocks that held data in the dump). 22 save in the chip's 64 KiB blocks, not only
+    in its top 64 KiB.
+65. **States** carry the machine and the flash's differences from the game as loaded: runs of bytes,
+    and erased runs without their bytes, in a fixed room of 256 KiB (most games use a few KB, the most 131 KB). ares's
+    states carry none of the flash, so loading one leaves whatever the game wrote since; arqPCKT's put
+    the flash back as it was, which run-ahead and netplay need (a netplay host's state gives the
+    other player the same save). A state fails to save rather than lose bytes if a game ever writes
+    more than the room holds; none of the 146 did. Checked over all 146: each state put the flash
+    back byte for byte, and each save file, read on a fresh load, gave the same flash.
+66. **The console's own memory** (Jake, 2026-12-16: kept, with an option to clear it). The CPU's 12 KiB
+    of RAM and the Z80's 4, which ares keeps in its system folder, and the clock, in
+    `<saves>/arqPCKT/ngp.console` or `ngpc.console`, read at load and written at unload and reset.
+    With them the BIOS starts as a console switched back on and skips its language and clock setup.
+    Not ares's: the clock isn't cleared at power on, and while the console is off it runs on by the
+    wall clock's seconds, as the battery keeps it running (built with `NGP_ARES`, power on clears
+    it as ares does). System > Console Memory set to Cleared starts each run and reset as a console
+    whose battery ran out.
+67. **Files smaller than a cartridge** go on the smallest one that holds them, the rest erased, as
+    ares's loader (not its machine) does: one chip of 4, 8 or 16 Mbit, or 16 and then 4, 8 or 16.
+    None of the 146 needs it. **Shorter dumps** (Jake, 2026-12-16: a table is fine where it puts right a
+    wrong description of the hardware): four files in the set hold 4 Mbit of games whose cartridges are
+    larger. The BIOS turns a game's block numbers into addresses from the chip's ID, read at start, so
+    on a 4 Mbit chip their saves erase or write the game's own code, or go past the chip's end (an 8
+    Mbit chip's block 8 is at 0x80000, where one of them then writes directly; on 4 Mbit it is at
+    0x78000). A write past the end can't settle it as it happens, since the BIOS has already used the
+    wrong size. So the core keeps a table of them, by CRC-32 and length, with their cartridges' sizes,
+    and puts each on its own: two are ares's loader's (8 and 16 Mbit), the other two (8 Mbit each) the
+    probe of every game's flash found.
+
+### Where ares and other sources disagree
+
+The port keeps each of these as ares has it: no manufacturer's text settles them, so each waits for
+a hardware test or Jake.
+59. **PA3**: ares writes PA3 only when PA2 is a port (PA2's mode, not PA3's).
+60. **Timer 3's match in the 16-bit mode**: ares clears timer 3's counter there, but timer 0's
+    (the lower one) in timers 0 and 1's. The TMP95C061 data book says timers 2 and 3 work as timers
+    0 and 1 do, so one of ares's two is likely wrong.
+61. **The real-time clock's month length** is looked up by the day's BCD value, not the month's.
+62. **The real-time clock's year** never wraps from 99 to 0 (ares tests the ones digit against 0x99).
+63. **The T6W28 at power on**: ares sets it up once, when the machine is made, and its power on
+    leaves it as it was; a game started after a reset hears the chip as the last left it. Unknown on
+    hardware.

@@ -31,12 +31,18 @@ static bool loaded;
 #define EXTENSIONS "ws|wsc|pc2|ngp|ngc|npc|min|bin|tgc"
 
 // Keys and values match saved configurations; labels are what the menu shows. The sections and their
-// order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator. None yet.
+// order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator.
 static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_pckt_console_memory", "Console Memory", NULL,
+		"Kept: a Neo Geo Pocket remembers its settings and clock from one game to the next, as its battery "
+		"keeps them. Cleared: each start and reset is a console whose battery ran out, so its BIOS asks for "
+		"the language and the time again, and what the console kept is cleared too.",
+		NULL, "system", { { "Kept", NULL }, { "Cleared", "Cleared at Each Start" }, { NULL, NULL } }, "Kept" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
 static struct retro_core_option_v2_category categories[] = {
+	{ "system", "System", "The console's own memory." },
 	{ NULL, NULL, NULL },
 };
 
@@ -111,9 +117,146 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 	(void) device;
 }
 
+// Whole or not at all: to a .part file, then renamed over the old one
+static bool writeWhole(const char* path, const uint8_t* data, size_t size) {
+	char part[4096 + 8];
+	snprintf(part, sizeof(part), "%s.part", path);
+	FILE* const f = fopen(part, "wb");
+	bool ok = f && fwrite(data, 1, size, f) == size;
+	ok = f && !fclose(f) && ok;
+	if (ok) {
+		remove(path);
+		ok = !rename(part, path);
+	}
+	if (!ok) {
+		remove(part);
+	}
+	return ok;
+}
+
+static uint8_t* readFile(const char* path, size_t* size);
+
+// A save kept in a file of its own (a Neo Geo Pocket's flash): <saves>/<game>.ngf, named as RetroArch names
+// a game's .srm. Read at load (else Mednafen's <game>.flash, the same file), and written two seconds after
+// the game last wrote its flash, at reset and at unload.
+static char saveFilePath[4096];
+static uint32_t saveFileWritten; // pcktSaveFileChanges when it was
+static unsigned saveFileQuiet;   // frames since the game last wrote, while not yet in the file
+
+static void saveFileOpen(const char* game) {
+	saveFilePath[0] = 0;
+	const char* const extension = pcktSaveFileExtension(&pckt);
+	const char* saves = NULL;
+	if (!extension || !game || !environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) || !saves || !saves[0]) {
+		return;
+	}
+	// The game's name: after the last slash, before an archive's # and the last dot
+	const char* name = game;
+	for (const char* c = game; *c && *c != '#'; c++) {
+		if (*c == '/' || *c == '\\') {
+			name = c + 1;
+		}
+	}
+	size_t length = strcspn(name, "#");
+	for (size_t i = length; i > 0; i--) {
+		if (name[i - 1] == '.') {
+			length = i - 1;
+			break;
+		}
+	}
+	char other[4096];
+	int const n = snprintf(saveFilePath, sizeof(saveFilePath), "%s/%.*s.%s", saves, (int) length, name, extension);
+	snprintf(other, sizeof(other), "%s/%.*s.flash", saves, (int) length, name);
+	if (n < 0 || (size_t) n >= sizeof(saveFilePath)) {
+		saveFilePath[0] = 0;
+		return;
+	}
+	size_t size = 0;
+	uint8_t* data = path_is_valid(saveFilePath) ? readFile(saveFilePath, &size) : NULL;
+	if (!data && path_is_valid(other)) {
+		data = readFile(other, &size);
+	}
+	if (data && !pcktSaveFileRead(&pckt, data, size)) {
+		struct retro_message message = { "arqPCKT: the game's save file couldn't be read", 360 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
+	free(data);
+	saveFileWritten = pcktSaveFileChanges(&pckt);
+	saveFileQuiet = 0;
+}
+
+static void saveFileWrite(bool now) {
+	uint32_t const changes = pcktSaveFileChanges(&pckt);
+	if (!saveFilePath[0] || changes == saveFileWritten) {
+		return;
+	}
+	if (!now && ++saveFileQuiet < 120) {
+		return;
+	}
+	size_t const size = pcktSaveFileWrite(&pckt, NULL, 0);
+	uint8_t* const data = malloc(size);
+	if (data && pcktSaveFileWrite(&pckt, data, size) == size && writeWhole(saveFilePath, data, size)) {
+		saveFileWritten = changes;
+	}
+	saveFileQuiet = 0;
+	free(data);
+}
+
+// The console's own memory (the Neo Geo Pockets' RAM and clock): <saves>/arqPCKT/<system>.console, read
+// at load and written at unload and reset
+static char consolePath[4096];
+
+static bool consoleCleared(void) {
+	return optionIs(environ_cb, "arq_pckt_console_memory", "Cleared");
+}
+
+static void consoleOpen(void) {
+	consolePath[0] = 0;
+	const char* const name = pcktConsoleName(&pckt);
+	const char* saves = NULL;
+	if (!name || !environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) || !saves || !saves[0]) {
+		return;
+	}
+	char folder[4096];
+	snprintf(folder, sizeof(folder), "%s/arqPCKT", saves);
+	path_mkdir(folder);
+	int const n = snprintf(consolePath, sizeof(consolePath), "%s/%s.console", folder, name);
+	if (n < 0 || (size_t) n >= sizeof(consolePath)) {
+		consolePath[0] = 0;
+		return;
+	}
+	if (consoleCleared()) {
+		return;
+	}
+	size_t size = 0;
+	uint8_t* const data = path_is_valid(consolePath) ? readFile(consolePath, &size) : NULL;
+	if (data) {
+		pcktConsoleLoad(&pckt, data, size, (int64_t) time(NULL));
+	}
+	free(data);
+}
+
+static void consoleWrite(void) {
+	size_t const size = pcktConsoleSize(&pckt);
+	uint8_t* const data = consolePath[0] && size ? malloc(size) : NULL;
+	if (!data) {
+		return;
+	}
+	pcktSetTime(&pckt, (int64_t) time(NULL));
+	pcktConsoleSave(&pckt, data);
+	writeWhole(consolePath, data, size);
+	free(data);
+}
+
 void retro_reset(void) {
 	if (loaded) {
-		pcktReset(&pckt);
+		saveFileWrite(true);
+		consoleWrite();
+		if (consoleCleared()) {
+			pcktConsoleClear(&pckt);
+		} else {
+			pcktReset(&pckt);
+		}
 	}
 }
 
@@ -121,6 +264,8 @@ void retro_reset(void) {
 // Y pad on the shoulders (Y1 L, Y2 L2, Y3 R, Y4 R2), B and A on the bottom and right face buttons, Start;
 // and the sound button, which ares leaves off, on Select. The Pocket Challenge V2's arrows on the d-pad,
 // Circle, Clear and Pass on the bottom, right and left face buttons, View on Start, Escape on Select.
+// The Neo Geo Pocket's stick on the d-pad, A and B (left and right on the console) on the bottom and right
+// face buttons, as the WonderSwan's B and A, Option on Start, and Power on Select.
 struct Button {
 	unsigned id;
 	uint16_t bit;
@@ -154,6 +299,17 @@ static const struct Button pocketChallengeButtons[] = {
 	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_PC2_ESCAPE, "Escape" },
 };
 
+static const struct Button neoGeoPocketButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PCKT_NGP_UP, "Up" },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, PCKT_NGP_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, PCKT_NGP_LEFT, "Left" },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, PCKT_NGP_RIGHT, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_NGP_A, "A" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_NGP_B, "B" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, PCKT_NGP_OPTION, "Option" },
+	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_NGP_POWER, "Power" },
+};
+
 static const struct Button* buttons;
 static size_t buttonCount;
 
@@ -166,6 +322,9 @@ static void setButtons(enum PcktSystem system) {
 	} else if (system == PCKT_POCKET_CHALLENGE_V2) {
 		buttons = pocketChallengeButtons;
 		buttonCount = sizeof pocketChallengeButtons / sizeof *pocketChallengeButtons;
+	} else if (system == PCKT_NEOGEO_POCKET || system == PCKT_NEOGEO_POCKET_COLOR) {
+		buttons = neoGeoPocketButtons;
+		buttonCount = sizeof neoGeoPocketButtons / sizeof *neoGeoPocketButtons;
 	}
 	struct retro_input_descriptor descriptors[16];
 	size_t n = 0;
@@ -198,6 +357,7 @@ void retro_run(void) {
 	pckt.buttons = held;
 	pcktSetTime(&pckt, (int64_t) time(NULL));
 	pcktRunFrame(&pckt);
+	saveFileWrite(false);
 	if (pckt.soundFrames) {
 		audio_batch_cb(pckt.sound, pckt.soundFrames);
 	}
@@ -373,6 +533,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	loaded = true;
+	saveFileOpen(game->path);
+	consoleOpen();
 	setButtons(system);
 	unsigned const rotation = 0;
 	environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, (void*) &rotation);
@@ -390,6 +552,8 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	if (loaded) {
+		saveFileWrite(true);
+		consoleWrite();
 		pcktUnload(&pckt);
 		loaded = false;
 	}
@@ -407,8 +571,7 @@ bool retro_serialize(void* data, size_t size) {
 	if (!loaded || size < pcktStateSize(&pckt)) {
 		return false;
 	}
-	pcktSave(&pckt, data);
-	return true;
+	return pcktSave(&pckt, data);
 }
 
 bool retro_unserialize(const void* data, size_t size) {

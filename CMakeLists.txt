@@ -16,6 +16,12 @@ set(CORE_SOURCES
 	src/ws/wsppu.c
 	src/ws/wsapu.c
 	src/ws/wscart.c
+	src/ngp/ngp.c
+	src/ngp/ngpcpu.c
+	src/ngp/ngpio.c
+	src/ngp/ngpapu.c
+	src/ngp/ngpkge.c
+	src/ngp/ngpcart.c
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -40,7 +46,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_pckt STATIC ${CORE_SOURCES})
 target_include_directories(arq_pckt PUBLIC src)
-target_link_libraries(arq_pckt PUBLIC m PRIVATE arqulators-v30)
+target_link_libraries(arq_pckt PUBLIC m PRIVATE arqulators-v30 arqulators-tlcs900 arqulators-z80)
 target_compile_options(arq_pckt PRIVATE -O3 -falign-functions=64)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)
