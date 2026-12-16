@@ -17,10 +17,10 @@
 static inline void cpuStep(unsigned clocks) {
 	clocks <<= M.clockRate & 7;
 	ngp.cpuClocks += clocks;
-	ngpPrescalerStep(clocks);
-	ngpAdcStep(clocks);
-	ngpRtcStep(clocks);
-	ngpWatchdogStep(clocks);
+	ngp.pending += clocks;
+	if (ngp.pending >= ngp.pendingBound) {
+		ngpPeripheralsFlush();
+	}
 	ngpStep(clocks);
 }
 
@@ -395,6 +395,8 @@ static void interruptPower(unsigned which, uint8_t vector) {
 // sound are ares's.
 
 void ngpSpinReset(void) {
+	ngp.pending = 0;
+	ngp.pendingBound = 0;
 	memset(&ngp.spinCpu, 0, sizeof ngp.spinCpu);
 	memset(&ngp.spinZ80, 0, sizeof ngp.spinZ80);
 	ngp.spinCpu.pc = 0xffffffffu;
@@ -414,11 +416,14 @@ static inline bool cpuOnZ80Ram(void) {
 // whole times round that fit are taken at once (and R moved on by what each adds).
 void ngpSpinZ80Head(void) {
 	__typeof__(ngp.spinZ80)* const z = &ngp.spinZ80;
+	bool const same = z->valid && M.z80.pc == z->z80.pc;
+	if (z->valid && !same && ++z->since < 32) {
+		return;
+	}
 	struct Z80 now;
 	memcpy(&now, &M.z80, sizeof now);
 	uint8_t const r = now.ir.byte.lo;
 	now.ir.byte.lo = 0;
-	bool const same = z->valid && now.pc == z->z80.pc;
 	if (same && !cpuOnZ80Ram() && z->changes == ngp.z80Changes && z->nmiLine == M.apu.nmiLine &&
 		z->irqLine == M.apu.irqLine && z->portData == M.apu.portData && z->enable == M.apu.enable &&
 		!memcmp(&now, &z->z80, sizeof now)) {
@@ -441,9 +446,6 @@ void ngpSpinZ80Head(void) {
 				z->r = addR(r, step);
 			}
 		}
-		return;
-	}
-	if (z->valid && !same && ++z->since < 32) {
 		return;
 	}
 	memcpy(&z->z80, &now, sizeof now);
@@ -473,6 +475,7 @@ static bool spinJump(void) {
 	if (kge <= cpu) {
 		return false;
 	}
+	ngpPeripheralsFlush();
 	uint64_t most = ngpClocksToEvent() - 1;
 	uint64_t const toKge = (kge - cpu - 1) / scalar; // the display runs once the CPU's clock passes its
 	most = toKge < most ? toKge : most;
@@ -501,10 +504,8 @@ static bool spinJump(void) {
 		return false;
 	}
 	uint32_t const clocks = (uint32_t) (times * c->period);
-	ngpPrescalerStep(clocks);
-	ngpAdcStep(clocks);
-	ngpRtcStep(clocks);
-	ngpWatchdogStep(clocks);
+	ngp.pending += clocks;
+	ngpPeripheralsFlush();
 	ngp.cpuClocks += clocks;
 	ngp.spinSkips += times;
 	ngpStep(clocks);

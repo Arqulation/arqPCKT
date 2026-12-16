@@ -77,17 +77,21 @@ void ngpThreadRecreate(unsigned thread) {
 
 // Thread::synchronize(): each part behind the CPU, in the list's order, run until it isn't
 void ngpCatchUp(void) {
+	bool kgeFirst = false;
 	for (unsigned i = 0; i < NGP_THREADS; i++) {
-		unsigned const t = M.order[i];
-		while ((t == NGP_APU || t == NGP_KGE) && M.clock[t] < M.clock[NGP_CPU]) {
-			if (t == NGP_APU) {
-				ngpApuRun();
-			} else {
-				ngpKgeRun();
-			}
+		if (M.order[i] == NGP_APU || M.order[i] == NGP_KGE) {
+			kgeFirst = M.order[i] == NGP_KGE;
+			break;
 		}
 	}
-	ngpUpdateNext();
+	if (kgeFirst) {
+		while (M.clock[NGP_KGE] < M.clock[NGP_CPU]) ngpKgeRun();
+	}
+	while (M.clock[NGP_APU] < M.clock[NGP_CPU]) ngpApuRun();
+	if (!kgeFirst) {
+		while (M.clock[NGP_KGE] < M.clock[NGP_CPU]) ngpKgeRun();
+	}
+	ngp.next = M.clock[NGP_APU] < M.clock[NGP_KGE] ? M.clock[NGP_APU] : M.clock[NGP_KGE];
 }
 
 void ngpStep(unsigned clocks) {
@@ -109,6 +113,7 @@ void ngpRunFrame(uint16_t buttons) {
 	while (!ngp.runEnd) {
 		ngpCpuRun();
 	}
+	ngpPeripheralsFlush();
 	ngpPsgCatchUp(M.clock[NGP_CPU]);
 	reduce();
 }
@@ -229,7 +234,6 @@ void ngpPower(void) {
 	ngpApuPower();
 	ngpKgePower();
 	ngpPsgPower();
-	memset(ngp.screen, 0, sizeof ngp.screen);
 	// scheduler.power(cpu): each clock at its uniqueID
 	for (unsigned t = 0; t < NGP_THREADS; t++) {
 		M.clock[t] = t;

@@ -52,18 +52,19 @@ static void noiseClock(void) {
 	}
 }
 
-// Each channel's level: 15 (silent) unless its output is high
-static void t6w28Clock(uint8_t out[8]) {
+// The four channels' levels averaged on each side (each 15, silent, unless its output is high)
+static void t6w28Levels(double* left, double* right) {
+	double l = 0.0, r = 0.0;
 	for (unsigned n = 0; n < 3; n++) {
-		toneClock(&PSG.tone[n]);
+		l += ngp.volume[PSG.tone[n].output ? PSG.tone[n].volumeLeft : 15];
 	}
-	noiseClock();
+	l += ngp.volume[PSG.noise.output ? PSG.noise.volumeLeft : 15];
 	for (unsigned n = 0; n < 3; n++) {
-		out[n] = PSG.tone[n].output ? PSG.tone[n].volumeLeft : 15;
-		out[4 + n] = PSG.tone[n].output ? PSG.tone[n].volumeRight : 15;
+		r += ngp.volume[PSG.tone[n].output ? PSG.tone[n].volumeRight : 15];
 	}
-	out[3] = PSG.noise.output ? PSG.noise.volumeLeft : 15;
-	out[7] = PSG.noise.output ? PSG.noise.volumeRight : 15;
+	r += ngp.volume[PSG.noise.output ? PSG.noise.volumeRight : 15];
+	*left = l / 4.0;
+	*right = r / 4.0;
 }
 
 // The left side has the tones' pitches; the right the noise's
@@ -123,27 +124,9 @@ static void t6w28Construct(void) {
 
 // ---- the sound chip's thread (ngp/psg)
 
-// A sample: the four channels' levels averaged on each side, or the DACs; then ares's stream's
-// high-pass (20 Hz, first order), and each 4 averaged for the frontend's 48 kHz
-static void psgSample(void) {
-	double left = 0.0, right = 0.0;
-	if (PSG.enable) {
-		uint8_t out[8];
-		t6w28Clock(out);
-		left += ngp.volume[out[0]];
-		left += ngp.volume[out[1]];
-		left += ngp.volume[out[2]];
-		left += ngp.volume[out[3]];
-		left /= 4.0;
-		right += ngp.volume[out[4]];
-		right += ngp.volume[out[5]];
-		right += ngp.volume[out[6]];
-		right += ngp.volume[out[7]];
-		right /= 4.0;
-	} else {
-		left += PSG.dacLeft / 255.0;
-		right += PSG.dacRight / 255.0;
-	}
+// A sample of these levels: ares's stream's high-pass (20 Hz, first order), and each 4 averaged for the
+// frontend's 48 kHz
+static inline void psgEmit(double left, double right) {
 	double* const z = PSG.filter;
 	z[0] = (left + 1e-25) * ngp.filterA0 + z[0] * ngp.filterB1;
 	z[1] = (right + 1e-25) * ngp.filterA0 + z[1] * ngp.filterB1;
@@ -166,16 +149,66 @@ static void psgSample(void) {
 	PSG.summed = 0;
 }
 
+// A sample: the T6W28 clocked, or the DACs
+static void psgSample(void) {
+	double left, right;
+	if (PSG.enable) {
+		for (unsigned n = 0; n < 3; n++) {
+			toneClock(&PSG.tone[n]);
+		}
+		noiseClock();
+		t6w28Levels(&left, &right);
+	} else {
+		left = PSG.dacLeft / 255.0;
+		right = PSG.dacRight / 255.0;
+	}
+	psgEmit(left, right);
+}
+
 // PSG::main and step. Not ares's way, with ares's result: in ares the sound chip is a thread that makes a
 // sample, moves its clock on, and waits until the CPU and the Z80 have both passed it. What it makes
 // changes nothing else, so here it makes its samples only when something is about to change them (a
 // write to it, its DACs or its enable, ngpPsgCatchUp's callers) or the frame ends: all those ares's would
 // have made by then, each whose clock the part looking (the CPU, or the Z80 writing to it) has passed.
 // As both always run on past it in ares, that is the same as it being run whenever they pass it.
+//
+// Not ares's way, with its result: between the T6W28's events (a counter at 0, where its output may
+// change) its samples are the same levels, so they are made a run at a time, the counters counted down
+// by the run; the DACs' all are.
 void ngpPsgCatchUp(uint64_t until) {
+	uint64_t const scalar = ngp.scalar[NGP_PSG];
 	while (CLOCK[NGP_PSG] < until) {
-		psgSample();
-		CLOCK[NGP_PSG] += ngp.scalar[NGP_PSG];
+		uint64_t const n = (until - CLOCK[NGP_PSG] - 1) / scalar + 1; // samples to make
+		uint64_t quiet = n;
+		if (PSG.enable) {
+			// (a counter over 10 bits, from a state, takes the slow way)
+			for (unsigned t = 0; t < 3; t++) {
+				uint16_t const c = PSG.tone[t].counter <= 0x3ff ? PSG.tone[t].counter : 0;
+				quiet = c < quiet ? c : quiet;
+			}
+			uint16_t const c = PSG.noise.counter <= 0x3ff ? PSG.noise.counter : 0;
+			quiet = c < quiet ? c : quiet;
+		}
+		if (!quiet) {
+			psgSample();
+			CLOCK[NGP_PSG] += scalar;
+			continue;
+		}
+		double left, right;
+		if (PSG.enable) {
+			for (unsigned t = 0; t < 3; t++) {
+				PSG.tone[t].counter = (uint16_t) (PSG.tone[t].counter - quiet);
+			}
+			PSG.noise.counter = (uint16_t) (PSG.noise.counter - quiet);
+			t6w28Levels(&left, &right);
+		} else {
+			left = PSG.dacLeft / 255.0;
+			right = PSG.dacRight / 255.0;
+		}
+		for (uint64_t k = 0; k < quiet; k++) {
+			psgEmit(left, right);
+		}
+		CLOCK[NGP_PSG] += quiet * scalar;
 	}
 }
 

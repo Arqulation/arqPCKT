@@ -81,7 +81,9 @@ void ngpSetTi0(bool value) {
 	}
 	M.ti0 = value;
 	if (M.t0.mode == 0 && value) {
+		ngpPeripheralsFlush();
 		t01ClockT0();
+		ngp.pendingBound = ngpClocksToEvent();
 	}
 }
 
@@ -653,7 +655,20 @@ void ngpWatchdogStep(uint32_t clocks) {
 	ngpInterruptTrigger(NGP_INTWD);
 }
 
-// ---- not ares's: how far spin skipping may go (ngpcpu.c)
+// ---- not ares's: counting the CPU chip's clocks a run at a time, and how far spin skipping may go
+
+void ngpPeripheralsFlush(void) {
+	uint32_t const clocks = ngp.pending;
+	if (clocks) {
+		ngp.pending = 0;
+		ngpPrescalerStep(clocks);
+		ngpAdcStep(clocks);
+		ngpRtcStep(clocks);
+		ngpWatchdogStep(clocks);
+	}
+	ngp.pendingBound = ngpClocksToEvent();
+}
+
 
 // The clocks to the prescaler's nth fall of a timer's clock of this period (a power of two)
 static uint64_t toTicks(uint32_t period, uint32_t ticks) {
@@ -677,7 +692,8 @@ static void least(uint64_t* bound, uint64_t clocks) {
 	}
 }
 
-// The CPU chip's clocks (after its clock rate) up to the first that could change anything: a timer's
+// The CPU chip's clocks (after its clock rate) up to the first that could change anything (from those
+// counted; ngpPeripheralsFlush first): a timer's
 // match (its interrupt, flip-flop, cascade), a timer in a mode not worked out here at its next tick, an
 // A/D conversion's end, the RTC's second, the watchdog's interrupt. Timers clocked by TI0 (the display's
 // hblank) or from another's match are left to their sources.
@@ -801,7 +817,7 @@ static uint8_t serialMode(struct NgpSerial const* s) {
 		s->transferBit8 << 7);
 }
 
-uint8_t ngpReadIO(uint8_t address) {
+static uint8_t readIO(uint8_t address) {
 	uint8_t data = 0;
 	switch (address) {
 	case 0x01: data = pins(M.p1, 0, 8); break; // P1
@@ -994,7 +1010,7 @@ static void chipSelect(unsigned bus, uint8_t data) {
 	}
 }
 
-void ngpWriteIO(uint8_t address, uint8_t data) {
+static void writeIO(uint8_t address, uint8_t data) {
 	switch (address) {
 	case 0x01: setLatches(M.p1, 0, 8, data); break; // P1
 	case 0x04: setFlows(M.p1, 0, 8, data); break;   // P1CR
@@ -1412,4 +1428,19 @@ void ngpIoPower(void) {
 	memset(&M.watchdog, 0, sizeof M.watchdog);
 	memset(&M.dram, 0, sizeof M.dram);
 	M.dram.selfRefresh = 1;
+}
+
+// The CPU's I/O sees the timers, RTC, watchdog and A/D converter as they are by now, and may change when
+// they next do anything
+uint8_t ngpReadIO(uint8_t address) {
+	ngpPeripheralsFlush();
+	uint8_t const data = readIO(address);
+	ngp.pendingBound = ngpClocksToEvent();
+	return data;
+}
+
+void ngpWriteIO(uint8_t address, uint8_t data) {
+	ngpPeripheralsFlush();
+	writeIO(address, data);
+	ngp.pendingBound = ngpClocksToEvent();
 }

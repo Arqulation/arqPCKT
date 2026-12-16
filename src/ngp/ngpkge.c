@@ -237,42 +237,48 @@ void ngpKgeWrite(uint32_t address, uint8_t data) {
 	}
 }
 
-// ---- window.cpp, plane.cpp, sprite.cpp: each layer's pixel, or none (-1)
+// ---- window.cpp, plane.cpp, sprite.cpp, dac.cpp: not ares's way, with ares's pixels. Each layer's
+// pixels on a line are its final colours (the Color's palette looked up), 16 bits each: a plane's with
+// NONE where it has none, the sprites' with their priority in bits 12 and 13 (0 where none). A plane's
+// priority is the whole plane's, so the layers then mix in a fixed order, 8 pixels at a time.
 
-static int windowRender(unsigned x, unsigned y) {
-	if (x >= K.window.hoffset && y >= K.window.voffset && x < (unsigned) K.window.hoffset + K.window.hlength &&
-		y < (unsigned) K.window.voffset + K.window.vlength) {
-		return -1;
-	}
-	return K.window.color;
-}
+#define NONE 0x8000u
+#define SPAN (NGP_WIDTH + 16) // a line and a tile either side
 
-// A plane's pixels from x to end - 1 on line y: its colour in the low 6 bits and its priority in bit 8,
-// or -1 where it has none (ares's plane render, pixel by pixel)
-static void planeSpan(unsigned n, unsigned x, unsigned end, uint8_t y, int* out) {
-	uint8_t const py0 = (uint8_t) (y + K.plane[n].vscroll);
-	unsigned const priority = (unsigned) (K.planePriority ^ (n == 0)) << 8;
-	struct NgpAttribute const* row = &K.attributes[(unsigned) (py0 >> 3) << 5 | n << 10];
+typedef uint16_t u16x8 __attribute__((vector_size(16)));
+
+// A plane's pixels on line y, a tile at a time, from the tile holding pixel x to the one holding end - 1;
+// out[i] is pixel i (out has room for a tile either side)
+static void planeLine(unsigned n, unsigned x, unsigned end, uint8_t y, uint16_t* out) {
+	uint8_t const py = (uint8_t) (y + K.plane[n].vscroll);
+	struct NgpAttribute const* row = &K.attributes[(unsigned) (py >> 3) << 5 | n << 10];
 	uint8_t const* palettes = &K.plane[n].palette[0][0];
 	bool const k2 = color();
 	unsigned const mode = K.colorMode;
-	for (; x < end; x++) {
-		uint8_t const px = (uint8_t) (x + K.plane[n].hscroll);
+	unsigned const base = mode == 0 ? (n ? 0x80 : 0x40) : (n ? 0xe0 : 0xd0);
+	uint8_t const hscroll = K.plane[n].hscroll;
+	int sx = (int) x - (int) ((x + hscroll) & 7); // the screen pixel where its first tile starts
+	for (; sx < (int) end; sx += 8) {
+		uint8_t const px = (uint8_t) (sx + hscroll);
 		struct NgpAttribute const* a = &row[px >> 3];
-		unsigned const index = K.characters[a->character][a->vflip ? (py0 & 7) ^ 7 : py0 & 7][a->hflip ? (px & 7) ^ 7 : px & 7];
-		if (!index) {
-			out[x] = -1;
-			continue;
+		uint8_t const* pixels = K.characters[a->character][a->vflip ? (py & 7) ^ 7 : py & 7];
+		uint16_t lut[4] = { NONE, 0, 0, 0 };
+		uint8_t const* palette = &palettes[a->palette * 4];
+		for (unsigned i = 1; i < 4; i++) {
+			if (!k2) {
+				lut[i] = palette[i];
+			} else if (mode == 0) {
+				lut[i] = K.colors[base + ((a->code * 4u + i) & 63)];
+			} else {
+				lut[i] = K.colors[base + ((a->palette * 8u + palette[i]) & 63)];
+			}
 		}
-		unsigned c = 0;
-		if (!k2) {
-			c = palettes[a->palette * 4 + index];
-		} else if (mode == 0) {
-			c = (a->code * 4u + index) & 63;
+		uint16_t* o = out + sx;
+		if (a->hflip) {
+			for (unsigned i = 0; i < 8; i++) o[i] = lut[pixels[i ^ 7]];
 		} else {
-			c = (a->palette * 8u + palettes[a->palette * 4 + index]) & 63;
+			for (unsigned i = 0; i < 8; i++) o[i] = lut[pixels[i]];
 		}
-		out[x] = (int) (c | priority);
 	}
 }
 
@@ -313,71 +319,38 @@ static void spriteBegin(uint8_t y) {
 }
 
 // The sprites' pixels from x to end - 1, each the first of the line's sprites (in their order) with a
-// colour there, as ares's sprite render finds it pixel by pixel; -1 where none has
-static void spriteSpan(unsigned x, unsigned end, int* out) {
-	for (unsigned i = x; i < end; i++) {
-		out[i] = -1;
-	}
+// colour there, as ares's sprite render finds it pixel by pixel; 0 where none has
+static void spriteLine(unsigned x, unsigned end, uint16_t* out) {
+	memset(out + x, 0, (end - x) * sizeof *out);
+	bool const k2 = color();
+	unsigned const mode = K.colorMode;
 	for (unsigned n = 0; n < 64; n++) {
 		struct NgpTile const* t = &K.sprite.tiles[n];
 		if (!t->priority) {
-			continue;
+			break; // (spriteBegin fills them from the first)
+		}
+		uint8_t const* pixels = K.characters[t->character][t->y & 7];
+		uint8_t const* palette = K.sprite.palette[t->palette];
+		uint16_t lut[4] = { 0, 0, 0, 0 };
+		for (unsigned i = 1; i < 4; i++) {
+			unsigned c;
+			if (!k2) {
+				c = palette[i];
+			} else if (mode == 0) {
+				c = K.colors[0x00 + ((t->code * 4u + i) & 63)];
+			} else {
+				c = K.colors[0xc0 + ((t->palette * 8u + palette[i]) & 63)];
+			}
+			lut[i] = (uint16_t) (c | (unsigned) t->priority << 12);
 		}
 		for (unsigned i = 0; i < 8; i++) {
 			unsigned const px = (uint8_t) (t->x + i);
-			if (px < x || px >= end || out[px] >= 0) {
+			if (px < x || px >= end || out[px]) {
 				continue;
 			}
-			unsigned const index = K.characters[t->character][t->y & 7][t->hflip ? i ^ 7 : i];
-			if (!index) {
-				continue;
-			}
-			unsigned c = 0;
-			if (!color()) {
-				c = K.sprite.palette[t->palette][index];
-			} else if (K.colorMode == 0) {
-				c = (t->code * 4u + index) & 63;
-			} else {
-				c = (t->palette * 8u + K.sprite.palette[t->palette][index]) & 63;
-			}
-			out[px] = (int) (c | (unsigned) t->priority << 8);
+			out[px] = lut[pixels[t->hflip ? i ^ 7 : i]];
 		}
 	}
-}
-
-// ---- dac.cpp: the layers in their priorities. The development manual says only background mode 2
-// shows the background colour, but a game sets 0 and expects it, so ares takes the mode's low bit.
-
-static void dacRun(uint8_t x, uint8_t y, int plane1, int plane2, int sprite) {
-	uint16_t c = 0;
-	int const window = windowRender(x, y);
-	bool const k2 = color();
-	unsigned const mode = K.colorMode;
-	if (!(K.backgroundMode & 1)) {
-		c = K.backgroundColor;
-		if (k2) c = K.colors[0xf0 + c];
-	}
-#define LAYER(value, base0, base1) \
-	do { \
-		c = (uint16_t) ((value) & 63); \
-		if (k2) c = K.colors[(mode == 0 ? (base0) : (base1)) + c]; \
-	} while (0)
-	if (sprite >= 0 && sprite >> 8 == 1) LAYER(sprite, 0x00, 0xc0);
-	if (plane1 >= 0 && plane1 >> 8 == 0) LAYER(plane1, 0x40, 0xd0);
-	if (plane2 >= 0 && plane2 >> 8 == 0) LAYER(plane2, 0x80, 0xe0);
-	if (sprite >= 0 && sprite >> 8 == 2) LAYER(sprite, 0x00, 0xc0);
-	if (plane1 >= 0 && plane1 >> 8 == 1) LAYER(plane1, 0x40, 0xd0);
-	if (plane2 >= 0 && plane2 >> 8 == 1) LAYER(plane2, 0x80, 0xe0);
-	if (sprite >= 0 && sprite >> 8 == 3) LAYER(sprite, 0x00, 0xc0);
-#undef LAYER
-	if (window >= 0) {
-		c = (uint16_t) window;
-		if (k2) c = K.colors[0xf8 + c];
-	}
-	if (!k2 && K.negate) {
-		c ^= 7;
-	}
-	ngp.screen[y * NGP_WIDTH + x] = c & 0xfff;
 }
 
 // ---- kge.cpp: KGE::main. Its clock moves on 3 clocks a pixel and to 515 at the line's end; it runs
@@ -385,6 +358,11 @@ static void dacRun(uint8_t x, uint8_t y, int plane1, int plane2, int sprite) {
 
 static void kgeStep(unsigned clocks) {
 	M.clock[NGP_KGE] += (uint64_t) clocks * ngp.scalar[NGP_KGE];
+}
+
+// value where take is all ones, else c
+static inline u16x8 pick(u16x8 c, u16x8 take, u16x8 value) {
+	return (c & ~take) | (value & take);
 }
 
 // Not ares's way, with ares's result. ares's display takes a turn for each pixel (3 clocks), and the CPU
@@ -395,15 +373,62 @@ static void kgeStep(unsigned clocks) {
 // display runs whenever the CPU passes it. Each pixel is drawn before anything it reads changes
 // (ngpKgeWrite) or at the line's end.
 static void draw(unsigned upTo) {
-	if (K.drawn >= upTo) {
+	unsigned const x = K.drawn;
+	if (x >= upTo) {
 		return;
 	}
-	int sprites[NGP_WIDTH], plane1[NGP_WIDTH], plane2[NGP_WIDTH];
-	planeSpan(0, K.drawn, upTo, K.y, plane1);
-	planeSpan(1, K.drawn, upTo, K.y, plane2);
-	spriteSpan(K.drawn, upTo, sprites);
-	for (unsigned x = K.drawn; x < upTo; x++) {
-		dacRun((uint8_t) x, K.y, plane1[x], plane2[x], sprites[x]);
+	// Whole blocks of 8 around the span, its pixels alone kept
+	unsigned const x0 = x & ~7u, x1 = (upTo + 7) & ~7u;
+	uint16_t planeBuffer[2][SPAN] __attribute__((aligned(16)));
+	uint16_t sprites[NGP_WIDTH] __attribute__((aligned(16)));
+	uint16_t* const plane1 = planeBuffer[0] + 8;
+	uint16_t* const plane2 = planeBuffer[1] + 8;
+	uint8_t const y = K.y;
+	planeLine(0, x0, x1, y, plane1);
+	planeLine(1, x0, x1, y, plane2);
+	spriteLine(x0, x1, sprites);
+	// plane 1 has priority 1 unless the priority bit gives it to plane 2
+	uint16_t const* const low = K.planePriority ? plane1 : plane2;
+	uint16_t const* const high = K.planePriority ? plane2 : plane1;
+
+	// The development manual says only background mode 2 shows the background colour, but a game sets 0
+	// and expects it, so ares takes the mode's low bit
+	bool const k2 = color();
+	uint16_t background = 0;
+	if (!(K.backgroundMode & 1)) {
+		background = K.backgroundColor;
+		if (k2) background = K.colors[0xf0 + background];
+	}
+	uint16_t const window = k2 ? K.colors[0xf8 + K.window.color] : K.window.color;
+	bool const rows = y >= K.window.voffset && y < (unsigned) K.window.voffset + K.window.vlength;
+	uint16_t const h0 = rows ? K.window.hoffset : 0xffff;
+	uint16_t const h1 = rows ? (uint16_t) (K.window.hoffset + K.window.hlength) : 0;
+	uint16_t const flip = !k2 && K.negate ? 7 : 0;
+
+	u16x8 const zero = { 0 }, none = zero + NONE, colors = zero + 0xfff;
+	u16x8 const lane = { 0, 1, 2, 3, 4, 5, 6, 7 };
+	uint16_t mixed[NGP_WIDTH] __attribute__((aligned(16)));
+	for (unsigned b = x0; b < x1; b += 8) {
+		u16x8 lo, hi, sp;
+		memcpy(&lo, low + b, sizeof lo);
+		memcpy(&hi, high + b, sizeof hi);
+		memcpy(&sp, sprites + b, sizeof sp);
+		u16x8 const priority = sp >> 12, spColor = sp & colors;
+		u16x8 const xs = lane + (uint16_t) b;
+		u16x8 const inside = (u16x8) ((xs >= h0) & (xs < h1));
+		u16x8 c = zero + background;
+		c = pick(c, (u16x8) (priority == 1), spColor);
+		c = pick(c, (u16x8) ((lo & none) == 0), lo);
+		c = pick(c, (u16x8) (priority == 2), spColor);
+		c = pick(c, (u16x8) ((hi & none) == 0), hi);
+		c = pick(c, (u16x8) (priority == 3), spColor);
+		c = pick(c, ~inside, zero + window);
+		c = (c ^ flip) & colors;
+		memcpy(mixed + b, &c, sizeof c);
+	}
+	uint32_t* const picture = &ngp.picture[y * NGP_WIDTH];
+	for (unsigned i = x; i < upTo; i++) {
+		picture[i] = ngp.colors[mixed[i]];
 	}
 	K.drawn = (uint8_t) upTo;
 }
@@ -434,10 +459,8 @@ uint64_t ngpKgeClock(void) {
 	return M.clock[NGP_KGE] - (NGP_WIDTH - K.x) * step;
 }
 
+// (each pixel went to the picture as it was drawn: the frontend sees it only once the frame has ended)
 static void frame(void) {
-	for (unsigned n = 0; n < NGP_WIDTH * NGP_HEIGHT; n++) {
-		ngp.picture[n] = ngp.colors[ngp.screen[n]];
-	}
 	ngp.runEnd = true;
 }
 

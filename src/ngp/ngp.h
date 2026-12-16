@@ -276,7 +276,6 @@ struct Ngp {
 	uint8_t yieldTo;        // the part the last one to return handed over to
 	void* apuYield[5];      // where the Z80 jumps back to when it hands over (ngpapu.c)
 	uint32_t colors[4096];  // the colours as the frontend shows them (0RGB8888)
-	uint16_t screen[NGP_WIDTH * NGP_HEIGHT]; // ares's screen: each pixel's colour as the display gives it
 	uint32_t picture[NGP_WIDTH * NGP_HEIGHT];
 	int16_t sound[2 * NGP_SOUND_MAX];
 	size_t soundFrames;
@@ -288,6 +287,10 @@ struct Ngp {
 	uint64_t changes;
 	bool volatileRead;
 	uint64_t cpuClocks;     // the CPU chip's clocks (after its clock rate) since power
+	// The CPU chip's clocks the timers, RTC, watchdog and A/D converter have still to count: they count them
+	// at once (all add up) when anything looks at them or by the step that takes them to pendingBound, the
+	// first where one of them could do anything (ngpio.c)
+	uint32_t pending, pendingBound;
 	struct {
 		struct Tlcs900 cpu; // as it was at the loop's head
 		uint64_t changes, clocks;
@@ -374,6 +377,7 @@ uint8_t ngpKgeRead(uint32_t address);
 void ngpKgeWrite(uint32_t address, uint8_t data);
 void ngpKgeColors(void);
 uint64_t ngpKgeClock(void);
+void ngpPeripheralsFlush(void); // the clocks pending counted (ngpio.c)
 uint32_t ngpClocksToEvent(void); // the CPU chip's clocks before a timer, the RTC, the watchdog or the A/D converter could change anything (ngpio.c)
 void ngpSpinZ80Head(void);       // the Z80 starting an instruction (ngpcpu.c)
 void ngpSpinReset(void);    // the display's clock as ares's would be (its own runs ahead in a line's pixels)
