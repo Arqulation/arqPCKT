@@ -10,7 +10,7 @@ written; docs/OPEN.md has every place the code and a source disagree, for Jake t
 | NEC V30MZ | Arqulators main | fuzzed against ares; NEC's manual; two test suites | yes |
 | WonderSwan, Color, SwanCrystal, Pocket Challenge V2 | arqPCKT main | every set against ares | yes |
 | Toshiba TLCS-900/H | Arqulators branch `tlcs900h` (080250b) | see below | not yet |
-| Neo Geo Pocket and Color | arqPCKT branch `ngp` | boots and plays; matches ares in 146 games | not yet: the shorter dumps, then merge |
+| Neo Geo Pocket and Color | arqPCKT branch `ngp` | boots and plays; matches ares in 146 games | not yet: merge |
 | Pokémon Mini, Game Master, Game.com | arqPCKT main | load their files, black screen | no |
 
 The TLCS-900/H:
@@ -53,8 +53,9 @@ The TLCS-900/H:
      with System > Console Memory to clear them (66); small files padded as ares's loader pads (67).
      Each checked over the 146 games: states put the flash back byte for byte, a save file read on a
      fresh load gives the same flash.
-   - Left for Jake: four dumps shorter than their cartridges (67). ares lengthens two by their hashes;
-     the BIOS needs the right size from the start, so it can't be found as the game runs.
+   - The four dumps shorter than their cartridges (67): loaded at their cartridges' sizes from a table
+     by CRC-32 (Jake: fine where it fixes a wrong description of the hardware); each now saves into
+     blank flash.
 7. **Merge.** First `tlcs900h` into Arqulators main. Then `ngp` into arqPCKT main, with the arqulators
    submodule moved to that merge.
 
