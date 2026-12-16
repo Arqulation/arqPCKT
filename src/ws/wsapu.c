@@ -23,6 +23,29 @@ static inline void tick(struct WsChannel* c) {
 	}
 }
 
+// Not ares's way, with its result: n ticks at once, the times the period came round returned
+static unsigned ticks(struct WsChannel* c, unsigned n) {
+	if (!c->enable || !n) {
+		return 0;
+	}
+	if (c->pitch > 0x7ff) { // (a state's: it never matches)
+		c->period = (uint16_t) ((c->period - n) & 0x7ff);
+		return 0;
+	}
+	unsigned first = (c->period - c->pitch) & 0x7ff; // ticks to the first match
+	first = first ? first : 0x800;
+	if (first > n) {
+		c->period = (uint16_t) ((c->period - n) & 0x7ff);
+		return 0;
+	}
+	unsigned cycle = (0x800 - c->pitch) & 0x7ff; // from 0 to the next
+	cycle = cycle ? cycle : 0x800;
+	unsigned const matches = 1 + (n - first) / cycle;
+	c->period = (uint16_t) ((0x800 - (n - first) % cycle) & 0x7ff);
+	c->sampleOffset = (uint8_t) ((c->sampleOffset + matches) & 31);
+	return matches;
+}
+
 static unsigned sample(unsigned channel, unsigned index) {
 	if (A.seqDbgChForce4) {
 		return 4;
@@ -240,15 +263,38 @@ static void output(void) {
 void wsApuRun(void) {
 	dmaRun();
 	sequencerClear();
-	for (unsigned s = 0; s < 128; s++) {
-		tick(&A.ch1);
-		tick(&A.ch2);
-		tick(&A.ch3);
-		A.sweepClock = (A.sweepClock + 1) & 0x1fff;
-		if (A.sweepClock == 0 || A.seqDbgSweepClock) {
+	if (A.seqDbgSweepClock) {
+		for (unsigned s = 0; s < 128; s++) {
+			tick(&A.ch1);
+			tick(&A.ch2);
+			tick(&A.ch3);
+			A.sweepClock = (A.sweepClock + 1) & 0x1fff;
 			channel3Sweep();
+			channel4Tick();
 		}
-		channel4Tick();
+	} else {
+		// The channels don't affect each other in a tick, so each takes its 128 at once; channel 3 up to the
+		// sweep's tick (if it's among them), the sweep, then the rest
+		ticks(&A.ch1, 128);
+		ticks(&A.ch2, 128);
+		unsigned const toSweep = (0x2000 - A.sweepClock) & 0x1fff; // (0: 8192)
+		if (toSweep && toSweep <= 128) {
+			ticks(&A.ch3, toSweep);
+			channel3Sweep();
+			ticks(&A.ch3, 128 - toSweep);
+		} else {
+			ticks(&A.ch3, 128);
+		}
+		A.sweepClock = (A.sweepClock + 128) & 0x1fff;
+		unsigned const matches = ticks(&A.ch4, 128);
+		if (A.noiseUpdate && !A.seqDbgNoise) {
+			static const unsigned taps[8] = { 14, 10, 13, 4, 8, 6, 9, 11 };
+			unsigned const tap = taps[A.noiseMode & 7];
+			for (unsigned m = 0; m < matches; m++) {
+				A.noiseOutput = (1 ^ (A.noiseLfsr >> 7) ^ (A.noiseLfsr >> tap)) & 1;
+				A.noiseLfsr = (uint16_t) ((A.noiseLfsr << 1 | A.noiseOutput) & 0x7fff);
+			}
+		}
 	}
 	hyperRunOutput();
 	if (A.ch1.enable) {
