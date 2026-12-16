@@ -9,7 +9,7 @@ written; docs/OPEN.md has every place the code and a source disagree, for Jake t
 |---|---|---|---|
 | NEC V30MZ | Arqulators main | fuzzed against ares; NEC's manual; two test suites | yes |
 | WonderSwan, Color, SwanCrystal, Pocket Challenge V2 | arqPCKT main | every set against ares | yes |
-| Toshiba TLCS-900/H | Arqulators branch `tlcs900h` (35585a2) | see below | not yet |
+| Toshiba TLCS-900/H | Arqulators branch `tlcs900h` (080250b) | see below | not yet |
 | Neo Geo Pocket and Color | arqPCKT branch `ngp` (80b0453) | boots and plays; matches ares in 146 games | not yet: Jake's decisions |
 | Pokémon Mini, Game Master, Game.com | arqPCKT main | load their files, black screen | no |
 
@@ -41,14 +41,27 @@ The TLCS-900/H:
    a display counter clamped wrongly and crafted clocks or line counts that hung a run (fixed,
    80b0453). Under ASan on x86, 421 spoilt states over the four games, clean.
 5. **docs/OPEN.md for the NGP.** Done: entries 52-63 on the `ngp` branch.
-6. **Jake's decisions:**
-   - The interrupt mask on taking an interrupt: Toshiba's rule (the port now) or ares's (OPEN.md 57).
-   - The 51 TLCS-900/H differences: follow Toshiba, as the V30MZ follows NEC, or keep ares's.
-   - Saves: the whole flash (up to 4 MiB, as ares saves it) or only the blocks a game writes.
-   - States: these carry the whole flash too, which is slow for run-ahead.
-   - Whether the console's RAM is kept between runs. The hardware keeps it on its battery; ares saves
-     the Z80's RAM only.
-   - ROMs smaller than 4 Mbit, or of sizes ares's flash doesn't know: these are refused now.
+6. **Jake's decisions.** Under the V30MZ's rule, taken provisionally on 2026-12-16 until Jake
+   confirms it: where the manufacturer's text is plain and ares differs, the core follows the text,
+   marked "Not ares's" and logged in OPEN.md; where the text needs interpreting, it stays as ares.
+   Builds with `TLCS_ARES` and `NGP_ARES` still do what ares does, for the check against it.
+   - Provisional, the text's way:
+     - The interrupt mask on taking an interrupt: Toshiba's (OPEN.md 57). It changes the pictures
+       or sound of 40 of the 146 games.
+     - The TLCS-900/H: 9 of the 13 entries (41-43, 45-48, 50, 51). The clocks change every game
+       from the BIOS's start; DIV and DIVS's V changes 18 games (same screens, different moves or
+       shuffles); the rest change none.
+     - CAP3 and CAP4's bytes (OPEN.md 58), from the data book's register map: no game changes.
+   - Kept as ares until a hardware test: the queue's fetches (39, 40), the interrupt's count (44),
+     DAA's H after a subtraction (49), and the NGP's 59-63 (PA3, timer 3's 16-bit match, the clock's
+     month length and year, the T6W28 at power on), which no manufacturer's text settles.
+   - Left for Jake, not questions the rule settles:
+     - Saves: the whole flash (up to 4 MiB, as ares saves it) or only the blocks a game writes.
+     - States: these carry the whole flash too, which is slow for run-ahead.
+     - Whether the console's RAM is kept between runs. The hardware keeps it on its battery; ares
+       saves the Z80's RAM only.
+     - ROMs smaller than 4 Mbit, or of sizes ares's flash doesn't know: these are refused now.
+     - Whether to confirm the provisional rule above.
 7. **Merge.** First `tlcs900h` into Arqulators main. Then `ngp` into arqPCKT main, with the arqulators
    submodule moved to that merge.
 
