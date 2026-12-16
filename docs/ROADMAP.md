@@ -9,8 +9,8 @@ written; docs/OPEN.md has every place the code and a source disagree, for Jake t
 |---|---|---|---|
 | NEC V30MZ | Arqulators main | fuzzed against ares; NEC's manual; two test suites | yes |
 | WonderSwan, Color, SwanCrystal, Pocket Challenge V2 | arqPCKT main | every set against ares | yes |
-| Toshiba TLCS-900/H | Arqulators branch `tlcs900h` (3b9ee35) | see below | not yet |
-| Neo Geo Pocket and Color | arqPCKT branch `ngp` (ec57dc6) | boots and plays; matches ares in 146 games | not yet: sanitizers, Jake's decisions |
+| Toshiba TLCS-900/H | Arqulators branch `tlcs900h` (35585a2) | see below | not yet |
+| Neo Geo Pocket and Color | arqPCKT branch `ngp` (80b0453) | boots and plays; matches ares in 146 games | not yet: ASan run, Jake's decisions |
 | Pokémon Mini, Game Master, Game.com | arqPCKT main | load their files, black screen | no |
 
 The TLCS-900/H:
@@ -20,8 +20,10 @@ The TLCS-900/H:
   CMake test pins one seed's end state.
 - Done: 1515 checks of clocks and flags against Toshiba's CPU900H manual pass. In 51 more, Toshiba
   differs from ares, and the core keeps ares's (docs/OPEN.md entries 39-51).
-- Not done: the sanitizer runs (ASan and UBSan) of its fuzz and save-state tests. They were cancelled
-  at the wrap-up.
+- Done 2026-12-16: under UBSan on AArch64, the fuzz (two seeds), Toshiba's checks and the state fuzz
+  pass; the state fuzz found a resumed block instruction leaving its registers set (fixed, 35585a2).
+- Waiting: the same under ASan, on x86 (the halftop's queue). GCC's ASan won't start on the ARM test
+  devices: their kernels use 52-bit addresses (Classic 6, RP5) or 16K pages (Pi 5).
 
 ## Next: the Neo Geo Pocket (milestone 5)
 
@@ -34,7 +36,10 @@ The TLCS-900/H:
    picture and in the sound as one stream, 3,000 frames each. Two fixes on the way: a block
    instruction that outlasts a frame stops at the frame's end (Arqulators `tlcs900h` 3b9ee35), and the
    check takes the buttons where ares does. The interrupt mask follows Toshiba, not ares (OPEN.md 57).
-4. **Sanitizers.** The TLCS-900/H kit, and the NGP with crafted save states.
+4. **Sanitizers.** UBSan done: a state test (scratch ngpstatefuzz) on four games checks that a saved
+   state replays exactly and loads unchanged, then loads 150 spoilt ones each and runs them. It found
+   a display counter clamped wrongly and crafted clocks or line counts that hung a run (fixed,
+   80b0453). ASan on x86 is queued.
 5. **docs/OPEN.md for the NGP.** Done: entries 52-63 on the `ngp` branch.
 6. **Jake's decisions:**
    - The interrupt mask on taking an interrupt: Toshiba's rule (the port now) or ares's (OPEN.md 57).
