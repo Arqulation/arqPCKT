@@ -310,6 +310,17 @@ static const struct Button neoGeoPocketButtons[] = {
 	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_NGP_POWER, "Power" },
 };
 
+static const struct Button pokemonMiniButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PCKT_PM_UP, "Up" },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, PCKT_PM_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, PCKT_PM_LEFT, "Left" },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, PCKT_PM_RIGHT, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_PM_A, "A" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_PM_B, "B" },
+	{ RETRO_DEVICE_ID_JOYPAD_R, PCKT_PM_C, "C" },
+	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_PM_POWER, "Power" },
+};
+
 static const struct Button* buttons;
 static size_t buttonCount;
 
@@ -325,6 +336,9 @@ static void setButtons(enum PcktSystem system) {
 	} else if (system == PCKT_NEOGEO_POCKET || system == PCKT_NEOGEO_POCKET_COLOR) {
 		buttons = neoGeoPocketButtons;
 		buttonCount = sizeof neoGeoPocketButtons / sizeof *neoGeoPocketButtons;
+	} else if (system == PCKT_POKEMON_MINI) {
+		buttons = pokemonMiniButtons;
+		buttonCount = sizeof pokemonMiniButtons / sizeof *pokemonMiniButtons;
 	}
 	struct retro_input_descriptor descriptors[16];
 	size_t n = 0;

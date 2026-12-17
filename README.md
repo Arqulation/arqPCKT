@@ -47,6 +47,13 @@ Sound button, which ares leaves off, on Select:
 | Start | Start | | Escape | Select |
 | Sound | Select | | | |
 
+| Pokémon Mini | RetroPad |
+| --- | --- |
+| D-pad | D-pad |
+| A, B | B, A |
+| C | R |
+| Power | Select |
+
 A game played upright turns the picture a quarter left, and the console reads the pads turned with it,
 so the D-pad still steers.
 

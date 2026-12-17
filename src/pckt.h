@@ -10,7 +10,7 @@
 // arqPCKT's machines: the small handhelds, one at a time, picked by the game's file. Each system is
 // ported to C from ares (the WonderSwans and Neo Geo Pockets) or written from its documents (the rest);
 // until its port lands, a system loads its game and BIOS and shows a black screen. The WonderSwans' port
-// is src/ws, the Neo Geo Pockets' src/ngp.
+// is src/ws, the Neo Geo Pockets' src/ngp, and the Pokemon mini, written from its documents, src/pokemini.
 
 enum PcktSystem {
 	PCKT_WONDERSWAN,
@@ -64,11 +64,14 @@ enum {
 	PCKT_PC2_ESCAPE = 1 << 8,
 	PCKT_NGP_UP = 1 << 0, PCKT_NGP_DOWN = 1 << 1, PCKT_NGP_LEFT = 1 << 2, PCKT_NGP_RIGHT = 1 << 3,
 	PCKT_NGP_A = 1 << 4, PCKT_NGP_B = 1 << 5, PCKT_NGP_OPTION = 1 << 6, PCKT_NGP_POWER = 1 << 7,
+	PCKT_PM_A = 1 << 0, PCKT_PM_B = 1 << 1, PCKT_PM_C = 1 << 2, PCKT_PM_UP = 1 << 3,
+	PCKT_PM_DOWN = 1 << 4, PCKT_PM_LEFT = 1 << 5, PCKT_PM_RIGHT = 1 << 6, PCKT_PM_POWER = 1 << 7,
 };
 
 // The memories a frontend keeps or looks into
 enum PcktMemory {
-	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM (a Neo Geo Pocket's: pcktSaveFile)
+	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM (a Neo Geo Pocket's: pcktSaveFile;
+	                   // a Pokemon mini's: the console's 8 KiB EEPROM, kept for each game)
 	PCKT_MEMORY_CLOCK, // the cartridge clock's registers and the time they were saved (pcktSetTime)
 	PCKT_MEMORY_RAM,   // the console's RAM
 };
@@ -89,6 +92,8 @@ struct Pckt {
 	size_t soundFrames;
 	// How the picture is shown: 0, or 90 turned a quarter left (a WonderSwan game played upright)
 	unsigned rotation;
+	// The rumble motor ran during the last frame (a Pokemon mini's)
+	bool rumble;
 	// Frames since power on, and the sound's fraction of a sample carried between frames
 	uint64_t frame;
 	double soundCarry;
@@ -120,7 +125,8 @@ size_t pcktSaveFileWrite(const struct Pckt* p, uint8_t* data, size_t room);
 bool pcktSaveFileRead(struct Pckt* p, const uint8_t* data, size_t size);
 uint32_t pcktSaveFileChanges(const struct Pckt* p);
 
-// The console's own memory, which its battery keeps from game to game (a Neo Geo Pocket's RAM and clock):
+// The console's own memory, which its battery keeps from game to game (a Neo Geo Pocket's RAM and clock, a
+// Pokemon mini's second counter):
 // a file for each system, by the name pcktConsoleName gives, NULL (and size 0) for a system without one.
 const char* pcktConsoleName(const struct Pckt* p);
 size_t pcktConsoleSize(const struct Pckt* p);

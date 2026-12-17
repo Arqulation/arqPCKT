@@ -443,3 +443,55 @@ a hardware test or Jake.
 63. **The T6W28 at power on**: ares sets it up once, when the machine is made, and its power on
     leaves it as it was; a game started after a reset hears the chip as the last left it. Unknown on
     hardware.
+
+## The Pokémon Mini (`src/pokemini`, written from its documents)
+
+The S1C88 follows Epson's S1C88 Core CPU Manual (MF658-05a) in MODEL3's maximum mode. The machine follows
+the Pokémon mini hardware wiki (pm-dev-docs). MAME's `cpu/minx` and `pokemini.cpp` are read only where the
+documents say nothing. Where MAME differs from the manual, the core follows the manual.
+
+### Decided from the manual, not as MAME has it
+
+68. **Clocks**: the manual's bus cycles (4 states, 2 CLK each) for every instruction. MAME differs on 24:
+    LD [hhll],rp, CP BR,#hh, DJR and JP [kk] (placeholders in MAME), XOR r,#nn, the CP [HL] forms,
+    POP ALL and ALE, CARS GE taken, CALL, INT, RET, RETE, RETS, HALT and SLP. Taking an interrupt is 8
+    bus cycles (MAME guesses 7).
+69. **Decimal and unpack modes** (the D and U flags) for ADD, ADC, SUB, SBC and NEG, as the manual's
+    section 2.2.5 describes. MAME has neither.
+70. **Flags and results** as the manual gives them where MAME's differ:
+    - NEG's V and C, MLT's flags, DIV's overflow (V set, HL kept);
+    - SLA's and SRA's V, DJR's Z;
+    - ADC and SBC BA/HL,#mmnn (CF 60-63), which MAME runs as compares;
+    - UPCK;
+    - signed dd and L displacements kept inside their page;
+    - DEC SP as a 16-bit decrement.
+71. **Interrupts**:
+    - priority levels against I1 and I0;
+    - CB unchanged by an interrupt;
+    - one instruction with interrupts held off after NB or SC is written;
+    - reset sets SC to C0 and NB and CB to 01.
+
+### Open, each waiting for a hardware test
+
+72. **An interrupt while NB and CB differ**: the wiki and MAME hold it off; the manual only holds it
+    off for one instruction after NB is written. The core follows the manual.
+73. **DIV by zero**: the manual traps to vector 0002; MAME's source notes that a real console freezes.
+    The core traps.
+74. **The PRC's hold on the CPU** while it draws (33 counter steps) and copies (11), from the wiki;
+    MAME has none. Games' pace depends on it.
+75. **When the PRC's interrupts ($03, $04) fire** within its counter, and its counter's range
+    (0x01-0x41, drawing from 0x17, from the wiki; MAME 0x00-0x41 and 0x18).
+76. **The second counter's valid bit** (0x2002 bit 3, read from the wiki's table layout). A new
+    console starts with it clear, so games ask for the time.
+77. **Key interrupts** on a press only (the wiki); MAME raises them again every counter step while a
+    key is held.
+78. **Timer details** where the wiki's tables are unclear, taken from MAME's bit layout: 0x2070 bits 0-1
+    mute, 0x2071 bits 0-1 the volume, a timer's control bit 2 enable and bit 1 reset, 0x2019 bits 4-5
+    the oscillators. A reset in the 16-bit mode loads all 16 bits (MAME loads the low byte).
+79. **Not yet modelled**:
+    - infrared (reads 0, no interrupt), the shock sensor, removing the cartridge, and its interrupt;
+    - a low battery;
+    - the LCD's column-reverse mode;
+    - the EEPROM's write time.
+
+    Unknown registers 0x44-0x47, 0x50-0x55 and 0x62 read back what was written.

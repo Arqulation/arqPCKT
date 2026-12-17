@@ -37,6 +37,9 @@
    (ares has them together). Not yet: the SwanCrystal as a choice in the frontend.
 5. The Neo Geo Pocket and Color: the TLCS-900/H (Arqulators), K1GE/K2GE, the Z80, the T6W28 and DACs,
    flash saves, the BIOS.
-6. The Pokémon Mini: the S1C88, display, timers, sound, rumble, infrared, clock.
+6. The Pokémon Mini: the S1C88, display, timers, sound, rumble, infrared, clock. **Running**: the
+   S1C88 from Epson's manual, and the machine from the hardware wiki. The BIOS starts and every game
+   runs with picture and sound, and saves and states work. Not yet: infrared, the shock sensor,
+   rumble in the frontend, the LCD's ghosting, and hardware tests for docs/OPEN.md 72-79.
 7. The Game Master, then the Game.com.
 8. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.
