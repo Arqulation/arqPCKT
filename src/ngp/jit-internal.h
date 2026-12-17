@@ -43,6 +43,9 @@ enum ExitReason {
 	EXIT_LINK,
 	// Stopped before an instruction compiled code leaves to the interpreter.
 	EXIT_STEP,
+	// A return: PC is its target, and the queue as the jump left it, before the prefetch after it
+	// (ngpCpuFinishJump), which depends on where the target is.
+	EXIT_JUMPED,
 	EXIT_REASONS,
 };
 
@@ -77,10 +80,20 @@ struct NgpProbe {
 	struct Tlcs900 cpu;
 	unsigned region;
 	unsigned clocks;
+	// Fetches, and the console's RAM read or written (data, sized accesses: words and longs)
 	unsigned reads;
+	unsigned data, sized;
 	uint32_t mar;
+	bool lastData;
 	bool wrote;
 	bool outside;
+	// What a data read gives (a return's target: the code's own address, so the fetches after it stay in
+	// the code's region), and the clocks, pic and queue as the last data access left them
+	uint32_t dataValue;
+	struct {
+		unsigned clocks;
+		uint8_t pic, piq[4];
+	} dataEnd;
 };
 void ngpJitProbe(struct NgpProbe* probe);
 
@@ -88,6 +101,7 @@ void ngpJitProbe(struct NgpProbe* probe);
 bool ngpCpuBoundary(void);
 void ngpCpuExact(void);
 void ngpCpuCommit(unsigned clocks);
+void ngpCpuFinishJump(void);
 uint32_t ngpCpuBudget(void);
 unsigned ngpCodeRegion(uint32_t address);
 unsigned ngpCodeWidth(uint32_t address);
@@ -106,6 +120,8 @@ struct Boundary {
 	uint8_t piq[4];
 	// The slots written since the block's start
 	uint8_t written;
+	// Whether op and the queue are the block's own (not the state it was entered with)
+	bool known;
 };
 
 static inline uint64_t boundaryKey(const struct Boundary* b, unsigned rfp) {
@@ -118,8 +134,15 @@ struct Step {
 	struct Inst in;
 	struct Boundary after[2];
 	unsigned clocks[2];
-	// Clocks counted in the block before it
+	// Clocks counted in the block before it; the most an odd address could add to it, and to the
+	// instruction (one access for each word or long at an odd address)
 	unsigned before;
+	unsigned extraBefore, extra;
+	// Clocks the time check allows beyond it: a return's, for the prefetch at its target the run loop
+	// makes (so that, too, comes before the next event)
+	unsigned slack;
+	// The boundary before it, for a guard that leaves to the interpreter there
+	struct Boundary at;
 	bool taken, falls;
 };
 
@@ -186,6 +209,7 @@ struct Jit {
 	bool flushRequested;
 	// Counts for ARQ_PCKT_JIT_STATS
 	uint64_t entries, exits[EXIT_REASONS], compiles, failed, interpreted, flushes, blocks;
+	uint64_t flashFlushes, busFlushes[NGP_BUSES], interpretedElsewhere;
 };
 
 // The backend's (a64/backend.c)

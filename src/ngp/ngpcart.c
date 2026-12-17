@@ -93,6 +93,7 @@ static void program(unsigned chip, uint32_t address, uint8_t data) {
 			f->modified = 1;
 			*byte &= data;
 			ngpFlashTouched((size_t) (byte - ngp.rom), 1);
+			ngp.flashRewrites++;
 		}
 		ngp.flashChanges++;
 	}
@@ -116,6 +117,7 @@ static void erase(unsigned chip, uint32_t address) {
 	int const id = block(f, address);
 	if (id >= 0 && f->blocks[id].writable) {
 		memset(ngp.flash[chip] + f->blocks[id].offset, 0xff, f->blocks[id].length);
+		ngp.flashRewrites++;
 		f->modified = 1;
 		ngpFlashTouched((size_t) (ngp.flash[chip] - ngp.rom) + f->blocks[id].offset, f->blocks[id].length);
 		ngp.flashChanges++;

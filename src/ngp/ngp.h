@@ -285,6 +285,7 @@ struct Ngp {
 	uint8_t* dump;          // the cartridge as loaded (the file, erased to the chips' size)
 	uint8_t* touched;       // a bit for each page of 256 bytes written or erased since: elsewhere rom is dump
 	uint32_t flashChanges;  // counts the game's programs, erases and protects
+	uint32_t flashRewrites; // counts the programs that changed a byte, and the erases (code compiled from it is old)
 	bool fastBoot;          // ares's Fast Boot (off by default): the BIOS's animation skipped
 	uint64_t scalar[NGP_THREADS];
 	uint64_t next;          // the earliest clock among the parts other than the CPU

@@ -30,7 +30,24 @@ enum InstKind {
 	K_CHG,
 	K_BIT,
 	K_EX,     // reg and src swapped
+	// With a memory operand in the console's RAM (mem: its mode below)
+	K_MLD,    // reg = mem
+	K_MALU,   // reg op= mem
+	K_MALUW,  // mem op= src or imm
+	K_MINC,   // mem += imm, with flags
+	K_MDEC,
+	K_MST,    // mem = src or imm
+	K_LDA,    // reg = the address (no access)
+	// The stack (mem: XSP stepped down before a push, up after a pop)
+	K_PUSH,   // src pushed
+	K_POP,    // reg popped
+	K_CALL,   // the next instruction's address pushed, to target
+	K_RET,    // to the address popped
 };
+
+// A memory operand's address: a long register's (XRR), with a displacement (XRR+d), a constant, or a
+// register's stepped down before (-XRR) or up after (XRR+)
+enum { MEM_NONE, MEM_REG, MEM_REGD, MEM_ABS, MEM_PRE, MEM_POST };
 
 enum { OP_ADD, OP_ADC, OP_SUB, OP_SBC, OP_AND, OP_XOR, OP_OR, OP_CP };
 
@@ -47,7 +64,14 @@ struct Inst {
 	// Register ids (tlcs900.inc's): the target, and a register source
 	uint8_t reg, src;
 	bool srcImm;
+	// The memory operand
+	uint8_t mem, memReg, memSize, memStep;
+	uint32_t memDisp;
 };
+
+static inline bool memInRam(uint32_t address, unsigned size) {
+	return address >= 0x4000 && address + size - 1 <= 0x6fff;
+}
 
 // A register of size bytes by its 3-bit code, as tlcsR3_.
 static inline unsigned decodeR3(unsigned size, unsigned code) {
@@ -78,6 +102,14 @@ static inline uint32_t decodeSigned(unsigned size, uint32_t value) {
 	return size == 1 ? (uint32_t) (int32_t) (int8_t) value : size == 2 ? (uint32_t) (int32_t) (int16_t) value : value;
 }
 
+// A stack access of size bytes: a push steps XSP down first, a pop up after.
+static __attribute__((unused)) void decodeStack(struct Inst* in, bool push, unsigned size) {
+	in->mem = push ? MEM_PRE : MEM_POST;
+	in->memReg = 0xfc;
+	in->memStep = (uint8_t) size;
+	in->memSize = (uint8_t) size;
+}
+
 // The operations after a register prefix (tlcsRegisterOps_), the register's id given; at holds the
 // address of the operation's byte. False for one compiled code doesn't run.
 static __attribute__((unused)) bool decodeRegisterOps(struct Inst* in, unsigned size, unsigned id, uint32_t at, unsigned rfp) {
@@ -94,6 +126,16 @@ static __attribute__((unused)) bool decodeRegisterOps(struct Inst* in, unsigned 
 		imm |= (uint32_t) ngpCodePeek(at + 1 + n) << 8 * n;
 	}
 	switch (data) {
+	case 0x04:
+	case 0x05:
+		// PUSH r and POP r (not POP of XSP, which leaves what it popped plus its size)
+		if (data == 0x05 && registerOffset(id, size, rfp) >= registerOffset(0xfc, 4, rfp)) {
+			return false;
+		}
+		in->kind = data == 0x04 ? K_PUSH : K_POP;
+		in->src = (uint8_t) id;
+		decodeStack(in, data == 0x04, size);
+		break;
 	case 0x03:
 		in->kind = K_LDI;
 		in->imm = imm;
@@ -215,6 +257,136 @@ static __attribute__((unused)) bool decodeRegisterOps(struct Inst* in, unsigned 
 	return true;
 }
 
+// The operation after a source-memory prefix (tlcsSourceMemoryOps_); at holds its byte's address.
+static __attribute__((unused)) bool decodeSourceOps(struct Inst* in, unsigned size, uint32_t at, unsigned rfp) {
+	unsigned const data = ngpCodePeek(at);
+	unsigned length = at + 1 - in->address;
+	in->size = (uint8_t) size;
+	in->memSize = (uint8_t) size;
+	in->reg = (uint8_t) decodeR3(size, data);
+	uint32_t imm = 0;
+	for (unsigned n = 0; n < size; ++n) {
+		imm |= (uint32_t) ngpCodePeek(at + 1 + n) << 8 * n;
+	}
+	unsigned const group = data & 0xf8;
+	static const uint8_t alus[8] = { OP_ADD, OP_ADC, OP_SUB, OP_SBC, OP_AND, OP_XOR, OP_OR, OP_CP };
+	if (group == 0x20) {
+		in->kind = K_MLD;
+	} else if (data >= 0x38 && data <= 0x3f) {
+		if (size == 4) {
+			return false;
+		}
+		in->kind = K_MALUW;
+		in->alu = data & 7;
+		in->srcImm = true;
+		in->imm = imm;
+		length += size;
+	} else if (group == 0x60 || group == 0x68) {
+		if (size == 4) {
+			return false;
+		}
+		in->kind = group == 0x60 ? K_MINC : K_MDEC;
+		in->imm = data & 7 ? data & 7 : 8;
+	} else if (data >= 0x80) {
+		in->alu = alus[(data - 0x80) >> 4];
+		if (data & 8) {
+			in->kind = K_MALUW;
+			in->src = in->reg;
+		} else {
+			in->kind = K_MALU;
+		}
+	} else {
+		return false;
+	}
+	if (registerOffset(in->reg, size, rfp) < 0) {
+		return false;
+	}
+	in->length = (uint8_t) length;
+	return true;
+}
+
+// The operation after a target-memory prefix (tlcsTargetMemory_).
+static __attribute__((unused)) bool decodeTargetOps(struct Inst* in, uint32_t at, unsigned rfp) {
+	unsigned const data = ngpCodePeek(at);
+	unsigned length = at + 1 - in->address;
+	if (data == 0x00 || data == 0x02) {
+		in->kind = K_MST;
+		in->size = in->memSize = data == 0 ? 1 : 2;
+		in->srcImm = true;
+		in->imm = ngpCodePeek(at + 1) | (data ? ngpCodePeek(at + 2) << 8 : 0);
+		length += in->size;
+	} else if ((data & 0xf0) == 0x20 || (data & 0xf8) == 0x30) {
+		in->kind = K_LDA;
+		in->size = data < 0x30 ? 2 : 4;
+		in->reg = (uint8_t) decodeR3(in->size, data);
+		in->memSize = 0;
+		if (data >= 0x28 && data < 0x30) {
+			return false;
+		}
+	} else if (data >= 0x40 && data < 0x68 && (data & 0xf8) != 0x48 && (data & 0xf8) != 0x58) {
+		in->kind = K_MST;
+		in->size = in->memSize = data < 0x50 ? 1 : data < 0x60 ? 2 : 4;
+		in->src = (uint8_t) decodeR3(in->size, data);
+	} else {
+		return false;
+	}
+	if (in->kind != K_MST || !in->srcImm) {
+		if (registerOffset(in->kind == K_LDA ? in->reg : in->src, in->size, rfp) < 0) {
+			return false;
+		}
+	}
+	in->length = (uint8_t) length;
+	return true;
+}
+
+// A memory prefix's address (first byte op, at its address): false for the indexed modes and the like.
+// at is left at the operation's byte.
+static __attribute__((unused)) bool decodeMemory(struct Inst* in, unsigned op, uint32_t* at, unsigned rfp) {
+	uint32_t const address = in->address;
+	unsigned const low = op & 0x0f;
+	if (op < 0xc0 || (op >= 0xb0 && op < 0xc0)) {
+		// (XRR) and (XRR+d)
+		in->memReg = (uint8_t) decodeR3(4, op);
+		if (low & 8) {
+			in->mem = MEM_REGD;
+			in->memDisp = decodeSigned(1, ngpCodePeek(address + 1));
+			*at = address + 2;
+		} else {
+			in->mem = MEM_REG;
+			*at = address + 1;
+		}
+		return registerOffset(in->memReg, 4, rfp) >= 0;
+	}
+	switch (low) {
+	case 0:
+		in->mem = MEM_ABS;
+		in->memDisp = ngpCodePeek(address + 1);
+		*at = address + 2;
+		return true;
+	case 1:
+		in->mem = MEM_ABS;
+		in->memDisp = ngpCodePeek(address + 1) | ngpCodePeek(address + 2) << 8;
+		*at = address + 3;
+		return true;
+	case 2:
+		in->mem = MEM_ABS;
+		in->memDisp = ngpCodePeek(address + 1) | ngpCodePeek(address + 2) << 8 | (uint32_t) ngpCodePeek(address + 3) << 16;
+		*at = address + 4;
+		return true;
+	case 4:
+	case 5: {
+		unsigned const id = ngpCodePeek(address + 1);
+		in->mem = low == 4 ? MEM_PRE : MEM_POST;
+		in->memReg = (uint8_t) (id & ~3u);
+		in->memStep = (uint8_t) ((id & 3) == 3 ? 0 : 1u << (id & 3));
+		*at = address + 2;
+		return registerOffset(in->memReg, 4, rfp) >= 0;
+	}
+	default:
+		return false;
+	}
+}
+
 // The instruction at an address for a block's bank; false for one compiled code doesn't run.
 static __attribute__((unused)) bool decodeInst(struct Inst* in, uint32_t address, unsigned rfp) {
 	memset(in, 0, sizeof(*in));
@@ -244,6 +416,26 @@ static __attribute__((unused)) bool decodeInst(struct Inst* in, uint32_t address
 		in->length = 4;
 		in->target = ngpCodePeek(address + 1) | ngpCodePeek(address + 2) << 8 | (uint32_t) ngpCodePeek(address + 3) << 16;
 		return true;
+	case 0x0e:
+		// (its target is where the probe makes the return go: its own address, in the code's region)
+		in->kind = K_RET;
+		in->length = 1;
+		in->target = address;
+		decodeStack(in, false, 4);
+		return true;
+	case 0x1c:
+	case 0x1d:
+		in->kind = K_CALL;
+		in->length = op == 0x1c ? 3 : 4;
+		in->target = ngpCodePeek(address + 1) | ngpCodePeek(address + 2) << 8 | (op == 0x1d ? (uint32_t) ngpCodePeek(address + 3) << 16 : 0);
+		decodeStack(in, true, 4);
+		return true;
+	case 0x1e:
+		in->kind = K_CALL;
+		in->length = 3;
+		in->target = (address + 3 + decodeSigned(2, ngpCodePeek(address + 1) | ngpCodePeek(address + 2) << 8)) & 0xffffff;
+		decodeStack(in, true, 4);
+		return true;
 	case 0xc7:
 		return decodeRegisterOps(in, 1, ngpCodePeek(address + 1), address + 2, rfp);
 	case 0xd7:
@@ -269,6 +461,21 @@ static __attribute__((unused)) bool decodeInst(struct Inst* in, uint32_t address
 		in->length = 3;
 		return true;
 	}
+	if ((op >= 0x28 && op <= 0x2f) || (op >= 0x38 && op <= 0x3f) || (op >= 0x48 && op <= 0x4f) || (op >= 0x58 && op <= 0x5f)) {
+		// PUSH.W rr, PUSH.L XRR, POP.W RR, POP.L XRR (not a pop of SP or XSP, which leaves what it popped
+		// plus its size)
+		bool const push = op < 0x40;
+		unsigned const size = (op & 0xf0) == 0x20 || (op & 0xf0) == 0x40 ? 2 : 4;
+		if (!push && (op & 7) == 7) {
+			return false;
+		}
+		in->kind = push ? K_PUSH : K_POP;
+		in->size = (uint8_t) size;
+		in->reg = in->src = (uint8_t) decodeR3(size, op);
+		in->length = 1;
+		decodeStack(in, push, size);
+		return true;
+	}
 	if (op >= 0x40 && op <= 0x47) {
 		in->kind = K_LDI;
 		in->size = 4;
@@ -290,6 +497,28 @@ static __attribute__((unused)) bool decodeInst(struct Inst* in, uint32_t address
 		}
 		return true;
 	}
+	if ((op >= 0x80 && op <= 0xbf) || ((op & 0xcf) >= 0xc0 && (op & 0x0f) <= 5 && (op & 0x0f) != 3 && op < 0xf6)) {
+		// src (mem) for 0x80-0xaf and 0xc0-0xe5, dst (mem) for 0xb0-0xbf and 0xf0-0xf5
+		bool const target = (op >= 0xb0 && op <= 0xbf) || op >= 0xf0;
+		uint32_t at;
+		if (!decodeMemory(in, op, &at, rfp)) {
+			return false;
+		}
+		bool ok;
+		if (target) {
+			ok = decodeTargetOps(in, at, rfp);
+		} else {
+			unsigned const size = op < 0xc0 ? 1u << (op >> 4 & 3) : 1u << ((op >> 4) - 0xc);
+			ok = decodeSourceOps(in, size, at, rfp);
+		}
+		if (!ok) {
+			return false;
+		}
+		if (in->mem == MEM_ABS && in->kind != K_LDA && !memInRam(in->memDisp, in->memSize)) {
+			return false;
+		}
+		return true;
+	}
 	if ((op >= 0xc8 && op <= 0xcf) || (op >= 0xd8 && op <= 0xdf) || (op >= 0xe8 && op <= 0xef)) {
 		unsigned const size = op < 0xd0 ? 1 : op < 0xe0 ? 2 : 4;
 		return decodeRegisterOps(in, size, decodeR3(size, op), address + 1, rfp);
@@ -299,7 +528,7 @@ static __attribute__((unused)) bool decodeInst(struct Inst* in, uint32_t address
 
 // Instructions after which the block can't go on: those that always branch.
 static inline bool instEnds(const struct Inst* in) {
-	return in->kind == K_JP || (in->kind == K_JR && in->cond == 8);
+	return in->kind == K_JP || in->kind == K_CALL || in->kind == K_RET || (in->kind == K_JR && in->cond == 8);
 }
 
 #endif

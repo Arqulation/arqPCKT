@@ -17,6 +17,9 @@ enum {
 	R_CPU = 19,
 	R_CYC = 20,
 	R_SHARED = 21,
+	// The console's RAM, less 0x4000 (so a CPU address is its offset), and ngp.changes
+	R_RAM = 22,
+	R_CHANGES = 23,
 	LR = 30,
 };
 
@@ -33,11 +36,14 @@ void ngpBackendPatch(uint8_t* site, const void* target) {
 
 // The way in: the host's registers kept, the block's entered with the clocks it may count.
 static void emitEnter(struct Jit* jit, struct Emitter* e) {
-	aPush(e, 29, LR, 48);
+	aPush(e, 29, LR, 64);
 	aStp(e, R_CPU, R_CYC, 16);
-	aStp(e, R_SHARED, 22, 32);
+	aStp(e, R_SHARED, R_RAM, 32);
+	aStp(e, R_CHANGES, 24, 48);
 	aMovImm64(e, R_CPU, (uint64_t) (uintptr_t) &ngp.m.cpu);
 	aMovImm64(e, R_SHARED, (uint64_t) (uintptr_t) &jit->shared);
+	aMovImm64(e, R_RAM, (uint64_t) (uintptr_t) ngp.m.ram - 0x4000);
+	aMovImm64(e, R_CHANGES, (uint64_t) (uintptr_t) &ngp.changes);
 	aLdr(e, R_CYC, R_SHARED, SHARED(cycles));
 	aBr(e, 0);
 }
@@ -46,9 +52,10 @@ static void emitEnter(struct Jit* jit, struct Emitter* e) {
 static void emitExit(struct Emitter* e) {
 	aStr(e, R_CYC, R_SHARED, SHARED(cycles));
 	aLdr(e, 0, R_SHARED, SHARED(reason));
-	aLdp(e, R_SHARED, 22, 32);
+	aLdp(e, R_CHANGES, 24, 48);
+	aLdp(e, R_SHARED, R_RAM, 32);
 	aLdp(e, R_CPU, R_CYC, 16);
-	aPop(e, 29, LR, 48);
+	aPop(e, 29, LR, 64);
 	aRet(e);
 }
 
@@ -81,10 +88,14 @@ struct Compiler {
 	struct Emitter e;
 	struct Emitter cold;
 	unsigned rfp;
-	struct Link links[2 * MAX_BLOCK_INSTS + 2];
-	uint8_t* linkSites[2 * MAX_BLOCK_INSTS + 2];
+	struct Link links[4 * MAX_BLOCK_INSTS + 4];
+	uint8_t* linkSites[4 * MAX_BLOCK_INSTS + 4];
 	int linkCount;
 	bool link;
+	// Guards that leave before their instruction, and its step
+	uint8_t* guardSites[MAX_BLOCK_INSTS];
+	const struct Step* guardSteps[MAX_BLOCK_INSTS];
+	int guardCount;
 };
 
 static int reg(const struct Compiler* c, unsigned id, unsigned size) {
@@ -297,10 +308,33 @@ static void emitConditionBase(struct Compiler* c, unsigned code) {
 
 // Leaves the block at a boundary: the CPU's state there stored, the clocks counted, then on to the block
 // there (linked once it exists) or, for an instruction the interpreter runs, back to the run loop.
+static void emitExitAs(struct Compiler* c, const struct Boundary* b, unsigned clocks, int reason, unsigned need);
+
 static void emitExitAt(struct Compiler* c, const struct Boundary* b, unsigned clocks, bool step) {
+	emitExitAs(c, b, clocks, step ? EXIT_STEP : -1, 0);
+}
+
+// The way out with a reason (-1: on to the block there, by a link)
+static void emitExitAs(struct Compiler* c, const struct Boundary* b, unsigned clocks, int reason, unsigned need) {
 	struct Emitter* e = &c->e;
-	aMovImm(e, 0, b->pc);
-	aStr(e, 0, R_CPU, OFF(pc));
+	if (reason == EXIT_CHECK) {
+		aMovImm(e, 0, need);
+		aStr(e, 0, R_SHARED, SHARED(need));
+	}
+	if (!b->known) {
+		// The block's start: the state is as it was entered
+		aMovImm(e, 0, (unsigned) reason);
+		aStr(e, 0, R_SHARED, SHARED(reason));
+		aB(e, c->jit->exitRoutine);
+		return;
+	}
+	if (b->pc == ~0u) {
+		// (a return's target, in w7)
+		aStr(e, 7, R_CPU, OFF(pc));
+	} else {
+		aMovImm(e, 0, b->pc);
+		aStr(e, 0, R_CPU, OFF(pc));
+	}
 	if (b->mar != ~0u) {
 		aMovImm(e, 0, b->mar);
 		aStr(e, 0, R_CPU, OFF(mar));
@@ -329,8 +363,8 @@ static void emitExitAt(struct Compiler* c, const struct Boundary* b, unsigned cl
 	if (clocks) {
 		aAddImm(e, R_CYC, R_CYC, (int32_t) clocks, 0);
 	}
-	if (step) {
-		aMovImm(e, 0, EXIT_STEP);
+	if (reason >= 0) {
+		aMovImm(e, 0, (unsigned) reason);
 		aStr(e, 0, R_SHARED, SHARED(reason));
 		aB(e, c->jit->exitRoutine);
 		return;
@@ -338,6 +372,157 @@ static void emitExitAt(struct Compiler* c, const struct Boundary* b, unsigned cl
 	struct Link* link = &c->links[c->linkCount];
 	c->linkSites[c->linkCount++] = aB(e, NULL);
 	*link = (struct Link) { .targetKey = boundaryKey(b, c->rfp), .from = c->block };
+}
+
+// INC and DEC with flags (a byte register's, or memory's): w0 the target, w1 the amount; the result in w3.
+static void emitIncDec(struct Compiler* c, bool dec, unsigned size) {
+	struct Emitter* e = &c->e;
+	unsigned const n = 8 * size;
+	aDp(e, dec ? A_SUB : A_ADD, 3, 0, 1, S_LSL, 0);
+	if (!dec) {
+		aDp(e, A_EOR, 4, 0, 3, S_LSL, 0);
+		aDp(e, A_EOR, 5, 1, 3, S_LSL, 0);
+	} else {
+		aDp(e, A_EOR, 4, 0, 1, S_LSL, 0);
+		aDp(e, A_EOR, 5, 0, 3, S_LSL, 0);
+	}
+	aDp(e, A_AND, 4, 4, 5, S_LSL, 0);
+	aUbfx(e, 4, 4, n - 1, 1);
+	setFlag(c, OFF(vf), 4);
+	aDp(e, A_EOR, 4, 0, 1, S_LSL, 0);
+	aDp(e, A_EOR, 4, 4, 3, S_LSL, 0);
+	aUbfx(e, 4, 4, 4, 1);
+	setFlag(c, OFF(hf), 4);
+	setFlagTo(c, OFF(nf), dec);
+	maskTo(c, 3, size);
+	setZeroSign(c, size);
+}
+
+// A memory operand's address in w6 (for LDA as it is, else its 24 bits), the register stepped for -XRR
+// and XRR+; for an access, a guard first that leaves to the interpreter before the instruction unless the
+// operand is in the console's RAM, and the clock an odd address adds.
+static void emitAddress(struct Compiler* c, const struct Step* step) {
+	struct Emitter* e = &c->e;
+	const struct Inst* in = &step->in;
+	bool const access = in->kind != K_LDA;
+	if (in->mem == MEM_ABS) {
+		aMovImm(e, 6, in->memDisp);
+		return;
+	}
+	aLdr(e, 5, R_CPU, (unsigned) reg(c, in->memReg, 4));
+	if (in->mem == MEM_REGD) {
+		aAddImm(e, 6, 5, (int32_t) in->memDisp, 7);
+	} else if (in->mem == MEM_PRE && in->memStep) {
+		aDpImm(e, A_SUB_IMM, 6, 5, in->memStep);
+	} else {
+		aMov(e, 6, 5);
+	}
+	if (access) {
+		aAndBits(e, 6, 6, 0, 24);
+		aDpImm(e, A_SUB_IMM, 3, 6, 0x4000);
+		aMovImm(e, 4, 0x3000 - in->memSize);
+		aDp(e, A_SUBS, ZR, 3, 4, S_LSL, 0);
+		c->guardSites[c->guardCount] = aBcond(e, C_HI, NULL);
+		c->guardSteps[c->guardCount++] = step;
+	}
+	if (in->mem == MEM_PRE && in->memStep) {
+		aDpImm(e, A_SUB_IMM, 5, 5, in->memStep);
+		aStr(e, 5, R_CPU, (unsigned) reg(c, in->memReg, 4));
+	} else if (in->mem == MEM_POST && in->memStep) {
+		aDpImm(e, A_ADD_IMM, 5, 5, in->memStep);
+		aStr(e, 5, R_CPU, (unsigned) reg(c, in->memReg, 4));
+	}
+	if (access && step->extra) {
+		aUbfx(e, 3, 6, 0, 1);
+		if (!(step->extra & (step->extra - 1))) {
+			aDp(e, A_ADD, R_CYC, R_CYC, 3, S_LSL, (unsigned) __builtin_ctz(step->extra));
+		} else {
+			aMovImm(e, 4, step->extra);
+			aMadd(e, R_CYC, 3, 4, R_CYC);
+		}
+	}
+}
+
+static void memLoad(struct Compiler* c, int rt, unsigned size) {
+	struct Emitter* e = &c->e;
+	aLdst(e, size == 1 ? L_LDRB : size == 2 ? L_LDRH : L_LDR, rt, R_RAM, 6, L_UXTW);
+	aStr(e, 6, R_CPU, OFF(mar));
+}
+
+// A store: the bytes, the bus's address and data, and the changes counted (one for each byte).
+static void memStore(struct Compiler* c, int rt, unsigned size) {
+	struct Emitter* e = &c->e;
+	aLdst(e, size == 1 ? L_STRB : size == 2 ? L_STRH : L_STR, rt, R_RAM, 6, L_UXTW);
+	aStr(e, 6, R_CPU, OFF(mar));
+	aStrh(e, rt, R_CPU, OFF(mdr));
+	aLdrX(e, 4, R_CHANGES, 0);
+	aDpImm(e, A_ADD_IMM | W64, 4, 4, size);
+	aStrX(e, 4, R_CHANGES, 0);
+}
+
+static void emitMemory(struct Compiler* c, const struct Step* step) {
+	struct Emitter* e = &c->e;
+	const struct Inst* in = &step->in;
+	unsigned const size = in->size;
+	emitAddress(c, step);
+	switch (in->kind) {
+	case K_LDA:
+		storeReg(c, 6, in->reg, size);
+		break;
+	case K_MLD:
+		memLoad(c, 0, size);
+		storeReg(c, 0, in->reg, size);
+		break;
+	case K_MALU:
+		loadReg(c, 0, in->reg, size);
+		memLoad(c, 1, size);
+		emitAlu(c, in->alu, size, in->reg, true);
+		break;
+	case K_MALUW:
+		memLoad(c, 0, size);
+		if (in->srcImm) {
+			aMovImm(e, 1, in->imm);
+		} else {
+			loadReg(c, 1, in->src, size);
+		}
+		emitAlu(c, in->alu, size, 0, false);
+		if (in->alu != OP_CP) {
+			memStore(c, 3, size);
+		}
+		break;
+	case K_MINC:
+	case K_MDEC:
+		memLoad(c, 0, size);
+		aMovImm(e, 1, in->imm);
+		emitIncDec(c, in->kind == K_MDEC, size);
+		memStore(c, 3, size);
+		break;
+	case K_PUSH:
+		loadReg(c, 0, in->src, size);
+		memStore(c, 0, size);
+		break;
+	case K_POP:
+		memLoad(c, 0, size);
+		storeReg(c, 0, in->src, size);
+		break;
+	case K_CALL:
+		aMovImm(e, 0, (in->address + in->length) & 0xffffff);
+		memStore(c, 0, 4);
+		emitExitAt(c, &step->after[1], step->before + step->clocks[1], false);
+		break;
+	case K_RET:
+		memLoad(c, 7, 4);
+		emitExitAs(c, &step->after[1], step->before + step->clocks[1], EXIT_JUMPED, 0);
+		break;
+	case K_MST:
+		if (in->srcImm) {
+			aMovImm(e, 0, in->imm);
+		} else {
+			loadReg(c, 0, in->src, size);
+		}
+		memStore(c, 0, size);
+		break;
+	}
 }
 
 static void emitBitOp(struct Compiler* c, const struct Inst* in) {
@@ -417,24 +602,7 @@ static void emitInst(struct Compiler* c, const struct Step* step, bool last, boo
 			break;
 		}
 		aMovImm(e, 1, in->imm);
-		aDp(e, in->kind == K_INC ? A_ADD : A_SUB, 3, 0, 1, S_LSL, 0);
-		if (in->kind == K_INC) {
-			aDp(e, A_EOR, 4, 0, 3, S_LSL, 0);
-			aDp(e, A_EOR, 5, 1, 3, S_LSL, 0);
-		} else {
-			aDp(e, A_EOR, 4, 0, 1, S_LSL, 0);
-			aDp(e, A_EOR, 5, 0, 3, S_LSL, 0);
-		}
-		aDp(e, A_AND, 4, 4, 5, S_LSL, 0);
-		aUbfx(e, 4, 4, 7, 1);
-		setFlag(c, OFF(vf), 4);
-		aDp(e, A_EOR, 4, 0, 1, S_LSL, 0);
-		aDp(e, A_EOR, 4, 4, 3, S_LSL, 0);
-		aUbfx(e, 4, 4, 4, 1);
-		setFlag(c, OFF(hf), 4);
-		setFlagTo(c, OFF(nf), in->kind == K_DEC);
-		maskTo(c, 3, 1);
-		setZeroSign(c, 1);
+		emitIncDec(c, in->kind == K_DEC, 1);
 		storeReg(c, 3, in->reg, 1);
 		break;
 	case K_SCC:
@@ -483,6 +651,21 @@ static void emitInst(struct Compiler* c, const struct Step* step, bool last, boo
 	case K_BIT:
 		emitBitOp(c, in);
 		break;
+	case K_MLD:
+	case K_MALU:
+	case K_MALUW:
+	case K_MINC:
+	case K_MDEC:
+	case K_MST:
+	case K_LDA:
+	case K_PUSH:
+	case K_POP:
+		emitMemory(c, step);
+		break;
+	case K_CALL:
+	case K_RET:
+		emitMemory(c, step);
+		return;
 	case K_JP:
 		emitExitAt(c, &step->after[1], step->before + step->clocks[1], false);
 		return;
@@ -533,14 +716,45 @@ bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* 
 	for (int i = 0; i < count; ++i) {
 		emitInst(c, &steps[i], i == count - 1, endStep);
 	}
-	// The check's way out, after the body (within a conditional branch's reach), and in cold code the stubs
-	// of unlinked branches
+	// Guards that found an operand outside the console's RAM: the interpreter runs that instruction
+	for (int i = 0; i < c->guardCount; ++i) {
+		patchHere(e, c->guardSites[i]);
+		const struct Step* g = c->guardSteps[i];
+		emitExitAt(c, &g->at, g->before, true);
+	}
+	c->guardCount = 0;
+	// Where the time runs out within the block, its careful copy (in cold code), as arqGB's: a check
+	// before each instruction, which leaves there for the interpreter to run the instruction an event
+	// falls in
 	patchHere(e, check);
-	aMovImm(e, 0, EXIT_CHECK);
-	aStr(e, 0, R_SHARED, SHARED(reason));
-	aMovImm(e, 0, block->worst);
-	aStr(e, 0, R_SHARED, SHARED(need));
-	aB(e, jit->exitRoutine);
+	uint8_t* toCareful = aB(e, NULL);
+	struct Emitter const hot = c->e;
+	c->e = c->cold;
+	if (toCareful + 4 <= hot.end && c->e.p + 4 <= c->e.end) {
+		patchBranch(toCareful, c->e.p);
+	}
+	uint8_t* mids[MAX_BLOCK_INSTS];
+	for (int i = 0; i < count; ++i) {
+		const struct Step* st = &steps[i];
+		unsigned most = st->clocks[0] > st->clocks[1] ? st->clocks[0] : st->clocks[1];
+		aDpImm(&c->e, A_ADDS_IMM, 16, R_CYC, st->before + most + st->extra + st->slack);
+		mids[i] = aBcond(&c->e, C_GT, NULL);
+		emitInst(c, st, i == count - 1, endStep);
+	}
+	for (int i = 0; i < count; ++i) {
+		const struct Step* st = &steps[i];
+		unsigned most = st->clocks[0] > st->clocks[1] ? st->clocks[0] : st->clocks[1];
+		patchHere(&c->e, mids[i]);
+		emitExitAs(c, &st->at, st->before, EXIT_CHECK, most + st->extra + st->slack);
+	}
+	for (int i = 0; i < c->guardCount; ++i) {
+		patchHere(&c->e, c->guardSites[i]);
+		const struct Step* g = c->guardSteps[i];
+		emitExitAt(c, &g->at, g->before, true);
+	}
+	c->cold = c->e;
+	c->e = hot;
+	e = &c->e;
 	struct Emitter* k = &c->cold;
 	block->outCount = c->linkCount;
 	block->out = malloc((size_t) (c->linkCount ? c->linkCount : 1) * sizeof(*block->out));

@@ -400,6 +400,7 @@ bool ngpSaveRead(const uint8_t* data, size_t size) {
 			at += 8 + bytes;
 		}
 	}
+	ngp.flashRewrites++;
 	return true;
 }
 

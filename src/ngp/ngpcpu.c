@@ -615,6 +615,11 @@ void ngpCpuExact(void) {
 	tlcsInstruction();
 }
 
+// The prefetch after a return compiled code made, as the interpreter makes it
+void ngpCpuFinishJump(void) {
+	tlcsPrefetch_(2);
+}
+
 // Clocks compiled code counted, all at once: it ran only where none of its steps would have flushed the
 // peripherals or caught the others up (ngpCpuBudget), so this is the same as its steps one by one
 void ngpCpuCommit(unsigned clocks) {
