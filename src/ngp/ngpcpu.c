@@ -573,16 +573,18 @@ static bool spinSkip(void) {
 
 // cpu.cpp: CPU::main, one turn of the CPU's loop
 
-void ngpCpuRun(void) {
+// What comes before an instruction: false when the turn went to something else (a block instruction going
+// on, an interrupt, the halt, or a spin loop's times round), true when the instruction at PC is to run
+static inline bool cpuBoundary(void) {
 	// A block instruction a frame's end stopped (TLCS_PAUSE) goes on first: ares's run ends inside it, and
 	// its next run goes on with it before anything else
 	if (M.cpu.repeat) {
 		tlcsInstruction();
-		return;
+		return false;
 	}
 	if (interruptsFire()) {
 		M.cpu.halt = 0;
-		return;
+		return false;
 	}
 	if (M.cpu.halt) {
 		// The console boots halted once its batteries are in, until its power button is pressed: ares
@@ -592,12 +594,78 @@ void ngpCpuRun(void) {
 			M.pollPowerButtonSkipCounter = 6000; // half a second, about 30 frames of 198 lines
 		}
 		cpuStep(16);
-		return;
+		return false;
 	}
-	if (spinSkip()) {
-		return;
+	return !spinSkip();
+}
+
+void ngpCpuRun(void) {
+	if (cpuBoundary()) {
+		tlcsInstruction();
 	}
+}
+
+// For the recompiler (jit.c): the turn split where compiled code takes the instruction's place
+
+bool ngpCpuBoundary(void) {
+	return cpuBoundary();
+}
+
+void ngpCpuExact(void) {
 	tlcsInstruction();
+}
+
+// Clocks compiled code counted, all at once: it ran only where none of its steps would have flushed the
+// peripherals or caught the others up (ngpCpuBudget), so this is the same as its steps one by one
+void ngpCpuCommit(unsigned clocks) {
+	cpuStep(clocks);
+}
+
+// The most CPU clocks (before the clock rate) the CPU can count from now with no step flushing the
+// peripherals or catching the others up
+uint32_t ngpCpuBudget(void) {
+	unsigned const rate = M.clockRate & 7;
+	uint64_t const flush = ngp.pending < ngp.pendingBound ? (uint64_t) (ngp.pendingBound - ngp.pending - 1) >> rate : 0;
+	uint64_t const event = M.clock[NGP_CPU] < ngp.next ? (ngp.next - M.clock[NGP_CPU]) / ngp.scalar[NGP_CPU] >> rate : 0;
+	uint64_t const budget = flush < event ? flush : event;
+	return budget < (1u << 24) ? (uint32_t) budget : 1u << 24;
+}
+
+// Code as the CPU fetches it, with nothing else done: the region at an address (NGP_ROM, or NGP_CS0 and
+// NGP_CS1 for the flash chips when in their read mode; any other is code compiled code doesn't run),
+// its bus's width and an access's clocks there, and its bytes
+unsigned ngpCodeRegion(uint32_t address) {
+	address &= 0xffffff;
+	unsigned const region = busSelect(address);
+	if (region == NGP_ROM) {
+		return region;
+	}
+	if (region == NGP_CS0 || region == NGP_CS1) {
+		struct NgpFlash const* f = &M.flash[region - NGP_CS0];
+		return f->size && f->mode == NGP_FLASH_READ ? region : NGP_IO;
+	}
+	return NGP_IO;
+}
+
+unsigned ngpCodeWidth(uint32_t address) {
+	return M.bus[busSelect(address & 0xffffff)].width;
+}
+
+unsigned ngpCodeSpeed(unsigned size, uint32_t address) {
+	lastAddress = 0xffffffff;
+	unsigned const speed = busSpeed(size, address);
+	lastAddress = 0xffffffff;
+	return speed;
+}
+
+uint8_t ngpCodePeek(uint32_t address) {
+	address &= 0xffffff;
+	unsigned const region = busSelect(address);
+	if (region == NGP_ROM) {
+		return ngp.bios[address & 0xffff];
+	}
+	struct NgpFlash const* f = &M.flash[region - NGP_CS0];
+	return ngp.flash[region - NGP_CS0][address & 0x1fffff & (f->size - 1)];
 }
 
 void ngpCpuPower(void) {

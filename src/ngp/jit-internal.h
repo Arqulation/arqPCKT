@@ -1,0 +1,197 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
+#ifndef ARQPCKT_NGP_JIT_INTERNAL_H
+#define ARQPCKT_NGP_JIT_INTERNAL_H
+
+#include "jit.h"
+
+#include <stddef.h>
+#include <string.h>
+
+// The recompiler's own structures (blocks, links) and what jit.c and the backends share, laid out as
+// arqGBA's and arqGB's. Code is compiled from the BIOS and the cartridge's flash while it reads as itself.
+//
+// The TLCS-900/H fetches through a queue that its instructions' clocks fill (tlcs900.inc's prefetch), so
+// what an instruction costs, and what the queue holds after it, depend on the queue before it. A block is
+// compiled for one state of the queue at its start, which is part of its key, and the state at each of
+// its ends is worked out by the probe (jitprobe.c), which runs the interpreter's own instructions over
+// the code. Compiled code runs only where all of its clocks end before the next thing the CPU's steps
+// would run (ngpCpuBudget): none of its steps then does anything but count, so it counts them at once.
+
+enum {
+	MAX_BLOCK_INSTS = 48,
+	// The most clocks a block may count, to fit the check at its head
+	MAX_BLOCK_CLOCKS = 4000,
+	LOOKUP_BITS = 16,
+	LOOKUP_SIZE = 1 << LOOKUP_BITS,
+	// The code memory. A full one is emptied (ngpJitFlush).
+	CODE_SIZE = 16 << 20,
+	COLD_SIZE = 4 << 20,
+	BLOCK_HASH_SIZE = 1 << 16,
+	// Times the run loop meets a key before compiling a block there
+	COMPILE_AFTER = 2,
+};
+
+enum ExitReason {
+	// The time ran out at a block's head; the state is its start's.
+	EXIT_CHECK,
+	// A branch whose target the lookup table didn't have.
+	EXIT_LOOKUP,
+	// A direct branch that isn't linked yet; exitLink is the link to patch.
+	EXIT_LINK,
+	// Stopped before an instruction compiled code leaves to the interpreter.
+	EXIT_STEP,
+	EXIT_REASONS,
+};
+
+// A key: the PC, the register bank, and the queue (the slot it reads next, the bytes it holds, the
+// clocks it has counted). The other registers don't change what the code there does or costs.
+static inline uint64_t blockKey(uint32_t pc, unsigned rfp, unsigned head, unsigned size, unsigned pic) {
+	return (uint64_t) (pc & 0xffffff) | (uint64_t) (rfp & 3) << 24 | (uint64_t) (head & 3) << 26 | (uint64_t) (size & 7) << 28 |
+		(uint64_t) (pic & 0xff) << 32;
+}
+
+static inline uint32_t keyPc(uint64_t key) {
+	return (uint32_t) key & 0xffffff;
+}
+
+static inline unsigned keyRfp(uint64_t key) {
+	return (unsigned) (key >> 24) & 3;
+}
+
+static inline uint32_t lookupHash(uint64_t key) {
+	uint64_t h = key * 0x9E3779B97F4A7C15ull;
+	return (uint32_t) (h >> (64 - LOOKUP_BITS));
+}
+
+struct LookupEntry {
+	uint64_t key;
+	void* entry;
+};
+
+// The probe: the CPU's registers, which it runs one instruction on, the region its code is in (and
+// whether a fetch left it), what the bus did and the clocks counted.
+struct NgpProbe {
+	struct Tlcs900 cpu;
+	unsigned region;
+	unsigned clocks;
+	unsigned reads;
+	uint32_t mar;
+	bool wrote;
+	bool outside;
+};
+void ngpJitProbe(struct NgpProbe* probe);
+
+// Exports of ngpcpu.c's for the recompiler
+bool ngpCpuBoundary(void);
+void ngpCpuExact(void);
+void ngpCpuCommit(unsigned clocks);
+uint32_t ngpCpuBudget(void);
+unsigned ngpCodeRegion(uint32_t address);
+unsigned ngpCodeWidth(uint32_t address);
+unsigned ngpCodeSpeed(unsigned size, uint32_t address);
+uint8_t ngpCodePeek(uint32_t address);
+
+#include "jit-decode.h"
+
+// The CPU at an instruction's boundary as compiled code leaves it: the PC, the queue (its counted clocks
+// and the slots written since the block's start, with their bytes), the last instruction's first byte,
+// and the last address the bus carried.
+struct Boundary {
+	uint32_t pc;
+	uint32_t mar;
+	uint8_t head, size, pic, op;
+	uint8_t piq[4];
+	// The slots written since the block's start
+	uint8_t written;
+};
+
+static inline uint64_t boundaryKey(const struct Boundary* b, unsigned rfp) {
+	return blockKey(b->pc, rfp, b->head, b->size, b->pic);
+}
+
+// An instruction as compiled: what it is, and where it leaves the CPU. A branch's taken way is way 1;
+// way 0 is the next instruction's (none for one that always branches).
+struct Step {
+	struct Inst in;
+	struct Boundary after[2];
+	unsigned clocks[2];
+	// Clocks counted in the block before it
+	unsigned before;
+	bool taken, falls;
+};
+
+struct Block;
+
+struct Link {
+	uint8_t* site;
+	uint8_t* stub;
+	uint64_t targetKey;
+	struct Block* from;
+	struct Block* to;
+	struct Link* nextIncoming;
+};
+
+// A compiled run of instructions, entered at its first.
+struct Block {
+	uint64_t key;
+	uint32_t pc;
+	// The most clocks any way through it counts
+	unsigned worst;
+	int count;
+	bool valid;
+	uint8_t* entry;
+	struct Link* incoming;
+	struct Link* out;
+	int outCount;
+	struct Block* hashNext;
+	struct Block* allNext;
+};
+
+// What compiled code and the run loop share: compiled code counts clocks in cycles up from minus the
+// clocks it may count, and leaves why it left, and the link to patch.
+struct JitShared {
+	int32_t cycles;
+	uint32_t reason;
+	struct Link* exitLink;
+	// The clocks the block whose check stopped it needs
+	uint32_t need;
+	uint32_t pad;
+};
+
+struct Jit {
+	uint8_t* codeStart;
+	uint8_t* codeNext;
+	uint8_t* codeEnd;
+	uint8_t* coldNext;
+	uint8_t* coldEnd;
+	int (*enter)(void* entry);
+	uint8_t* exitRoutine;
+	uint8_t* exitLinkRoutine;
+	uint8_t* bodyStart;
+	uint8_t* coldStart;
+	struct LookupEntry* lookup;
+	uint8_t* seenCount;
+	struct Block* hash[BLOCK_HASH_SIZE];
+	struct Block* all;
+	struct JitShared shared;
+	// The bus as blocks were compiled for it, and the flash's changes then
+	struct NgpBus bus[NGP_BUSES];
+	uint32_t flashChanges;
+	// Instructions the interpreter still owes (EXIT_STEP), and the clocks a block stopped at its head needs
+	unsigned steps;
+	uint32_t need;
+	bool flushRequested;
+	// Counts for ARQ_PCKT_JIT_STATS
+	uint64_t entries, exits[EXIT_REASONS], compiles, failed, interpreted, flushes, blocks;
+};
+
+// The backend's (a64/backend.c)
+bool ngpBackendInit(struct Jit* jit);
+bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* steps, int count, bool link);
+void ngpBackendPatch(uint8_t* site, const void* target);
+void ngpBackendFlushCode(void* start, void* end);
+
+#endif

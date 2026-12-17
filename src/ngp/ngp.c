@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Ported from ares (ISC); see LICENSES/ISC-ares.txt. */
 #include "ngp.h"
+#include "jit.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -110,8 +111,12 @@ void ngpRunFrame(uint16_t buttons) {
 	ngp.buttons = buttons;
 	ngp.runEnd = false;
 	ngp.soundFrames = 0;
-	while (!ngp.runEnd) {
-		ngpCpuRun();
+	if (ngpJitActive()) {
+		ngpJitRunLoop();
+	} else {
+		while (!ngp.runEnd) {
+			ngpCpuRun();
+		}
 	}
 	ngpApuSettle(); // (a state has the Z80 as ares's)
 	ngpPeripheralsFlush();
@@ -210,11 +215,13 @@ bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t fileSize, const uin
 
 	ngpKgeColors();
 	ngpSoundSetup();
+	ngpJitInit();
 	ngpPower();
 	return true;
 }
 
 void ngpUnload(void) {
+	ngpJitDeinit();
 	free(ngp.rom);
 	free(ngp.dump);
 	free(ngp.touched);
@@ -228,6 +235,7 @@ void ngpUnload(void) {
 // latches and the parts' order in the scheduler's list.
 void ngpPower(void) {
 	ngpSpinReset();
+	ngpJitFlush();
 	// The BIOS's boot animation: a return in its place with Fast Boot, else the BIOS's own "ld"
 	ngp.bios[M.model == NGP_COLOR ? 0x530c : 0x4618] = ngp.fastBoot ? 0x0e : 0xf1;
 	ngpFlashPower();
@@ -561,6 +569,7 @@ bool ngpStateLoad(const uint8_t* data, size_t size) {
 	}
 	ngpCpuLoaded();
 	ngpApuLoaded();
+	ngpJitFlush();
 	M.clockRate &= 7;
 	M.psg.stage = M.psg.stage <= 2 ? M.psg.stage : 0;
 	M.psg.latchChannel &= 3;

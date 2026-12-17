@@ -23,6 +23,10 @@ set(CORE_SOURCES
 	src/ngp/ngpz80.c
 	src/ngp/ngpkge.c
 	src/ngp/ngpcart.c
+	src/ngp/jit.c
+	src/ngp/jitprobe.c
+	src/ngp/nojit.c
+	src/ngp/a64/backend.c
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -47,7 +51,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_pckt STATIC ${CORE_SOURCES})
 target_include_directories(arq_pckt PUBLIC src)
-target_link_libraries(arq_pckt PUBLIC m PRIVATE arqulators-v30 arqulators-tlcs900 arqulators-z80)
+target_link_libraries(arq_pckt PUBLIC m PRIVATE arqulators-v30 arqulators-tlcs900 arqulators-z80 arqulators-emit)
 target_compile_options(arq_pckt PRIVATE -O3 -falign-functions=64)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)
