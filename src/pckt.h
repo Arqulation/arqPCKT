@@ -66,6 +66,7 @@ enum {
 	PCKT_NGP_A = 1 << 4, PCKT_NGP_B = 1 << 5, PCKT_NGP_OPTION = 1 << 6, PCKT_NGP_POWER = 1 << 7,
 	PCKT_PM_A = 1 << 0, PCKT_PM_B = 1 << 1, PCKT_PM_C = 1 << 2, PCKT_PM_UP = 1 << 3,
 	PCKT_PM_DOWN = 1 << 4, PCKT_PM_LEFT = 1 << 5, PCKT_PM_RIGHT = 1 << 6, PCKT_PM_POWER = 1 << 7,
+	PCKT_PM_SHAKE = 1 << 8, // the shock sensor: the console shaken
 };
 
 // The memories a frontend keeps or looks into
@@ -73,7 +74,8 @@ enum PcktMemory {
 	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM (a Neo Geo Pocket's: pcktSaveFile;
 	                   // a Pokemon mini's: the console's 8 KiB EEPROM, kept for each game)
 	PCKT_MEMORY_CLOCK, // the cartridge clock's registers and the time they were saved (pcktSetTime)
-	PCKT_MEMORY_RAM,   // the console's RAM
+	PCKT_MEMORY_RAM,   // the console's RAM (a Pokemon mini's: 4 KiB, then its registers, 8 KiB in all, as other
+	                   // emulators give it)
 };
 
 struct Pckt {
@@ -94,6 +96,9 @@ struct Pckt {
 	unsigned rotation;
 	// The rumble motor ran during the last frame (a Pokemon mini's)
 	bool rumble;
+	// Each frame shown as drawn, without the LCD's slow response that turns flickering pixels grey (a
+	// Pokemon mini's); the frontend's choice
+	bool rawFrames;
 	// Frames since power on, and the sound's fraction of a sample carried between frames
 	uint64_t frame;
 	double soundCarry;

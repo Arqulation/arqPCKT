@@ -656,6 +656,17 @@ void pmUnload(void) {
 	pm.romSize = 0;
 }
 
+// ---- The view a frontend reads as the console's RAM (pm.view)
+
+static void viewRefresh(void) {
+	memcpy(pm.view, M.ram, sizeof M.ram);
+	for (unsigned reg = 0; reg < 0x100; reg++) {
+		// The LCD controller's data port moves its column when read, so it shows what was last written
+		pm.view[0x1000 + reg] = reg == 0xff ? M.reg[reg] : registerRead(reg);
+	}
+	memset(pm.view + 0x1100, 0xff, sizeof pm.view - 0x1100);
+}
+
 void pmPower(void) {
 	// What the console's battery keeps
 	uint32_t const seconds = M.seconds;
@@ -672,15 +683,24 @@ void pmPower(void) {
 	pmPrcPower();
 	pm.soundFrames = 0;
 	s1c88Power();
+	viewRefresh();
 }
 
-void pmRunFrame(uint8_t keys) {
-	// Keys interrupt when pressed (PM_Bios: latched on the rising edge)
-	uint8_t const pressed = keys & (uint8_t) ~M.keys;
-	M.keys = keys;
+void pmRunFrame(uint16_t keys) {
+	// A frontend's writes to the RAM it sees (cheats)
+	memcpy(M.ram, pm.view, sizeof M.ram);
+	// Keys interrupt when pressed (PM_Bios: latched on the rising edge), and so does the shock sensor when it
+	// closes (PM_IRQs: 0x202A bit 6)
+	uint8_t const pressed = (uint8_t) keys & (uint8_t) ~M.keys;
+	M.keys = (uint8_t) keys;
 	if (pressed) {
 		pmIrqRaise(0x29, pressed);
 	}
+	uint8_t const shake = (keys & PM_SHAKE) != 0;
+	if (shake && !M.shake) {
+		pmIrqRaise(0x2a, 0x40);
+	}
+	M.shake = shake;
 	pm.frameDone = false;
 	pm.soundFrames = 0;
 	pm.rumbled = M.rumble;
@@ -694,6 +714,7 @@ void pmRunFrame(uint8_t keys) {
 		s1c88Instruction();
 	}
 	pmLcdPicture();
+	viewRefresh();
 }
 
 // ---- The console's memory: "PMCN", the second counter (4 bytes), its control and 0x2002's valid bit, the
@@ -777,5 +798,6 @@ bool pmStateLoad(const uint8_t* data, size_t size) {
 	}
 	pm.soundFrames = 0;
 	pmIrqUpdate();
+	viewRefresh();
 	return true;
 }

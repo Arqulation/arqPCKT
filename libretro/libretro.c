@@ -34,15 +34,24 @@ static bool loaded;
 // order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator.
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_pckt_console_memory", "Console Memory", NULL,
-		"Kept: a Neo Geo Pocket remembers its settings and clock from one game to the next, as its battery "
-		"keeps them. Cleared: each start and reset is a console whose battery ran out, so its BIOS asks for "
+		"Kept: a Neo Geo Pocket remembers its settings and clock from one game to the next, and a Pokemon "
+		"mini its clock, as their batteries keep them. Cleared: each start and reset is a console whose battery ran out, so its BIOS asks for "
 		"the language and the time again, and what the console kept is cleared too.",
 		NULL, "system", { { "Kept", NULL }, { "Cleared", "Cleared at Each Start" }, { NULL, NULL } }, "Kept" },
+	{ "arq_pckt_lcd_ghosting", "LCD Ghosting", NULL,
+		"On: a Pokemon mini's slow LCD blends each frame into the last, so the greys games make by flickering "
+		"pixels show as greys. Off: each frame as drawn.",
+		NULL, "video", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_pckt_rumble", "Rumble", NULL,
+		"The Pokemon mini's rumble motor runs the controller's rumble.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The console's own memory." },
+	{ "video", "Video", "How the screen is shown." },
+	{ "input", "Input", "The controller." },
 	{ NULL, NULL, NULL },
 };
 
@@ -143,6 +152,23 @@ static char saveFilePath[4096];
 static uint32_t saveFileWritten; // pcktSaveFileChanges when it was
 static unsigned saveFileQuiet;   // frames since the game last wrote, while not yet in the file
 
+// The game's name, as RetroArch names its saves: after the last slash, before an archive's # and the last dot
+static size_t gameName(const char* game, const char** name) {
+	*name = game;
+	for (const char* c = game; *c && *c != '#'; c++) {
+		if (*c == '/' || *c == '\\') {
+			*name = c + 1;
+		}
+	}
+	size_t length = strcspn(*name, "#");
+	for (size_t i = length; i > 0; i--) {
+		if ((*name)[i - 1] == '.') {
+			return i - 1;
+		}
+	}
+	return length;
+}
+
 static void saveFileOpen(const char* game) {
 	saveFilePath[0] = 0;
 	const char* const extension = pcktSaveFileExtension(&pckt);
@@ -150,20 +176,8 @@ static void saveFileOpen(const char* game) {
 	if (!extension || !game || !environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) || !saves || !saves[0]) {
 		return;
 	}
-	// The game's name: after the last slash, before an archive's # and the last dot
-	const char* name = game;
-	for (const char* c = game; *c && *c != '#'; c++) {
-		if (*c == '/' || *c == '\\') {
-			name = c + 1;
-		}
-	}
-	size_t length = strcspn(name, "#");
-	for (size_t i = length; i > 0; i--) {
-		if (name[i - 1] == '.') {
-			length = i - 1;
-			break;
-		}
-	}
+	const char* name;
+	size_t const length = gameName(game, &name);
 	char other[4096];
 	int const n = snprintf(saveFilePath, sizeof(saveFilePath), "%s/%.*s.%s", saves, (int) length, name, extension);
 	snprintf(other, sizeof(other), "%s/%.*s.flash", saves, (int) length, name);
@@ -183,6 +197,30 @@ static void saveFileOpen(const char* game) {
 	free(data);
 	saveFileWritten = pcktSaveFileChanges(&pckt);
 	saveFileQuiet = 0;
+}
+
+// A Pokemon mini's EEPROM as PokeMini keeps it, <saves>/<game>.eep: read at load, so a player coming from it
+// keeps their saves. The frontend's own save (.srm), read after the load, wins when there is one.
+static void eepromImport(const char* game) {
+	const char* saves = NULL;
+	if (pckt.system != PCKT_POKEMON_MINI || !game || !environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) ||
+		!saves || !saves[0]) {
+		return;
+	}
+	const char* name;
+	size_t const length = gameName(game, &name);
+	char path[4096];
+	int const n = snprintf(path, sizeof(path), "%s/%.*s.eep", saves, (int) length, name);
+	if (n < 0 || (size_t) n >= sizeof(path) || !path_is_valid(path)) {
+		return;
+	}
+	size_t size = 0, room = 0;
+	uint8_t* const data = readFile(path, &size);
+	uint8_t* const eeprom = pcktMemory(&pckt, PCKT_MEMORY_SAVE, &room);
+	if (data && eeprom && size == room) {
+		memcpy(eeprom, data, size);
+	}
+	free(data);
 }
 
 static void saveFileWrite(bool now) {
@@ -248,8 +286,25 @@ static void consoleWrite(void) {
 	free(data);
 }
 
+// The options that can change while a game runs
+static struct retro_rumble_interface rumble;
+static bool rumbleOn, rumbleShown;
+
+static void readOptions(void) {
+	pckt.rawFrames = optionIs(environ_cb, "arq_pckt_lcd_ghosting", "disabled");
+	rumbleOn = !optionIs(environ_cb, "arq_pckt_rumble", "disabled");
+}
+
+static void showRumble(bool on) {
+	if (on != rumbleShown && rumble.set_rumble_state) {
+		rumble.set_rumble_state(0, RETRO_RUMBLE_STRONG, on ? 0xffff : 0);
+	}
+	rumbleShown = on;
+}
+
 void retro_reset(void) {
 	if (loaded) {
+		showRumble(false);
 		saveFileWrite(true);
 		consoleWrite();
 		if (consoleCleared()) {
@@ -319,6 +374,7 @@ static const struct Button pokemonMiniButtons[] = {
 	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_PM_B, "B" },
 	{ RETRO_DEVICE_ID_JOYPAD_R, PCKT_PM_C, "C" },
 	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_PM_POWER, "Power" },
+	{ RETRO_DEVICE_ID_JOYPAD_L, PCKT_PM_SHAKE, "Shake" },
 };
 
 static const struct Button* buttons;
@@ -361,6 +417,10 @@ static void showRotation(void) {
 }
 
 void retro_run(void) {
+	bool updated = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		readOptions();
+	}
 	input_poll_cb();
 	uint16_t held = 0;
 	for (size_t i = 0; i < buttonCount; i++) {
@@ -376,6 +436,7 @@ void retro_run(void) {
 		audio_batch_cb(pckt.sound, pckt.soundFrames);
 	}
 	showRotation();
+	showRumble(rumbleOn && pckt.rumble);
 	const struct PcktSystemInfo* const s = pcktSystemInfo(pckt.system);
 	video_cb(pckt.picture, s->width, s->height, s->width * sizeof(uint32_t));
 }
@@ -548,7 +609,13 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	loaded = true;
 	saveFileOpen(game->path);
+	eepromImport(game->path);
 	consoleOpen();
+	readOptions();
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble)) {
+		rumble.set_rumble_state = NULL;
+	}
+	rumbleShown = false;
 	setButtons(system);
 	unsigned const rotation = 0;
 	environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, (void*) &rotation);
@@ -566,6 +633,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	if (loaded) {
+		showRumble(false);
 		saveFileWrite(true);
 		consoleWrite();
 		pcktUnload(&pckt);

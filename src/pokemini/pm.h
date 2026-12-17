@@ -22,10 +22,12 @@
 //
 // One machine at a time: pm is its state.
 
-// The keys, as bits of pmRunFrame's argument: the order of the key register (0x2052), active high here
+// The keys, as bits of pmRunFrame's argument: the order of the key register (0x2052), active high here, then
+// the shock sensor, which has no bit in a register and only interrupts when it closes
 enum {
 	PM_A = 1 << 0, PM_B = 1 << 1, PM_C = 1 << 2, PM_UP = 1 << 3,
 	PM_DOWN = 1 << 4, PM_LEFT = 1 << 5, PM_RIGHT = 1 << 6, PM_POWER = 1 << 7,
+	PM_SHAKE = 1 << 8,
 };
 
 #define PM_WIDTH 96
@@ -33,6 +35,7 @@ enum {
 #define PM_SOUND_RATE 48000
 #define PM_SOUND_MAX 1024 // a frame makes 668 samples
 #define PM_EEPROM_SIZE 8192
+#define PM_VIEW_SIZE 8192 // pm.view: RAM, then the registers, then 0xFF
 
 // Ticks of the machine's clock
 #define PM_TICKS_PER_STATE 128u
@@ -87,12 +90,15 @@ struct PmMachine {
 	uint32_t mapBase, spriteBase;
 	uint8_t prcCount, prcDivider, prcActive, prcCopied;
 	uint8_t scrollX, scrollY; // where the map is drawn from, as last accepted
-	uint8_t spare[2];
+	uint8_t shake;        // the shock sensor is closed
+	uint8_t spare;
 	int16_t soundLevel;
 	uint8_t spare2[2];
 	int32_t highPassIn, highPassOut; // the DC blocker's last input and output
 	struct PmLcd lcd;
 	struct PmEeprom eeprom;
+	// How dark each pixel of the panel is, 0-255: its liquid crystal turns slowly (pmLcdPicture)
+	uint8_t shade[PM_WIDTH * PM_HEIGHT];
 };
 
 struct Pm {
@@ -108,6 +114,11 @@ struct Pm {
 	size_t soundFrames;
 	bool rumbled;      // the rumble motor ran during the last frame
 	uint32_t eepromWrites; // counts the bytes the game wrote to the EEPROM
+	bool rawFrames;    // show each frame as drawn, not as the slow panel shows it
+	// What a frontend sees as the console's RAM, as other Pokemon mini emulators lay it out (achievement sets
+	// count on it): RAM at 0, the registers as read at 0x1000, then 0xFF. Brought up to date after each frame,
+	// power on and state load; what a frontend writes to its RAM goes to the machine before the next frame.
+	uint8_t view[PM_VIEW_SIZE];
 };
 
 extern struct Pm pm;
@@ -120,7 +131,7 @@ void pmUnload(void);
 void pmPower(void);
 // A frame (one wrap of the PRC's counter, about 71.9 a second) with these keys held: the picture is in
 // pm.picture and the sound in pm.sound
-void pmRunFrame(uint8_t keys);
+void pmRunFrame(uint16_t keys);
 
 // The console's own memory: the second counter, its control, the valid bit in 0x2002 and the time it was
 // saved at. Load it before pmPower; the counter runs on by the seconds since, if it was running.

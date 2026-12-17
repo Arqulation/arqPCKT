@@ -489,9 +489,16 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
     mute, 0x2071 bits 0-1 the volume, a timer's control bit 2 enable and bit 1 reset, 0x2019 bits 4-5
     the oscillators. A reset in the 16-bit mode loads all 16 bits (MAME loads the low byte).
 79. **Not yet modelled**:
-    - infrared (reads 0, no interrupt), the shock sensor, removing the cartridge, and its interrupt;
+    - infrared (reads 0, no interrupt), removing the cartridge, and its interrupt;
     - a low battery;
     - the LCD's column-reverse mode;
     - the EEPROM's write time.
 
     Unknown registers 0x44-0x47, 0x50-0x55 and 0x62 read back what was written.
+80. **The LCD's slow response** (ghosting) is our own model: each pixel moves halfway to the frame's
+    value at each frame, and the picture shows it halfway through that move, so a pixel lit every other
+    frame is a steady half grey. The panel's real response time and curve are unmeasured.
+81. **The shock sensor** raises its interrupt (0x202A bit 6) when it closes and nothing when it opens; no
+    register reads it (the wiki's table). Unchecked on hardware.
+82. **The RAM a frontend sees** is 8 KiB: RAM, then the registers as read, then 0xFF, as other Pokémon
+    Mini emulators give it, so achievement sets made with them read the same addresses.

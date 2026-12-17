@@ -53,6 +53,11 @@ Sound button, which ares leaves off, on Select:
 | A, B | B, A |
 | C | R |
 | Power | Select |
+| Shake (the shock sensor) | L |
+
+The Pokémon Mini's rumble runs the controller's (Input > Rumble), and its slow LCD blends flickering
+pixels into greys (Video > LCD Ghosting; Off shows each frame as drawn). A save PokeMini wrote,
+`<game>.eep` in the saves folder, is read when there is no `.srm` yet.
 
 A game played upright turns the picture a quarter left, and the console reads the pads turned with it,
 so the D-pad still steers.

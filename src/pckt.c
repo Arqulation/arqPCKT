@@ -47,7 +47,7 @@ _Static_assert(SAME(PCKT_NGP_UP, NGP_UP) && SAME(PCKT_NGP_DOWN, NGP_DOWN) && SAM
 	SAME(PCKT_NGP_OPTION, NGP_OPTION) && SAME(PCKT_NGP_POWER, NGP_POWER), "pckt.h's Neo Geo Pocket buttons are ngp.h's");
 _Static_assert(SAME(PCKT_PM_A, PM_A) && SAME(PCKT_PM_B, PM_B) && SAME(PCKT_PM_C, PM_C) && SAME(PCKT_PM_UP, PM_UP) &&
 	SAME(PCKT_PM_DOWN, PM_DOWN) && SAME(PCKT_PM_LEFT, PM_LEFT) && SAME(PCKT_PM_RIGHT, PM_RIGHT) &&
-	SAME(PCKT_PM_POWER, PM_POWER), "pckt.h's Pokemon mini buttons are pm.h's");
+	SAME(PCKT_PM_POWER, PM_POWER) && SAME(PCKT_PM_SHAKE, PM_SHAKE), "pckt.h's Pokemon mini buttons are pm.h's");
 #undef SAME
 _Static_assert(WS_SOUND_MAX <= PCKT_SOUND_FRAMES, "a WonderSwan frame's sound fits");
 _Static_assert(NGP_SOUND_MAX <= PCKT_SOUND_FRAMES, "a Neo Geo Pocket frame's sound fits");
@@ -204,7 +204,8 @@ static void neoGeoPocketFrame(struct Pckt* p) {
 }
 
 static void pokemonMiniFrame(struct Pckt* p) {
-	pmRunFrame((uint8_t) p->buttons);
+	pm.rawFrames = p->rawFrames;
+	pmRunFrame(p->buttons);
 	memcpy(p->picture, pm.picture, sizeof pm.picture);
 	p->soundFrames = pm.soundFrames;
 	memcpy(p->sound, pm.sound, pm.soundFrames * 2 * sizeof *p->sound);
@@ -242,8 +243,8 @@ void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
 			return pm.m.eeprom.data;
 		}
 		if (which == PCKT_MEMORY_RAM) {
-			*size = sizeof pm.m.ram;
-			return pm.m.ram;
+			*size = sizeof pm.view;
+			return pm.view;
 		}
 		return NULL;
 	}

@@ -39,7 +39,7 @@
    flash saves, the BIOS.
 6. The Pokémon Mini: the S1C88, display, timers, sound, rumble, infrared, clock. **Running**: the
    S1C88 from Epson's manual, and the machine from the hardware wiki. The BIOS starts and every game
-   runs with picture and sound, and saves and states work. Not yet: infrared, the shock sensor,
-   rumble in the frontend, the LCD's ghosting, and hardware tests for docs/OPEN.md 72-79.
+   runs with picture and sound, and saves and states work. The shock sensor, rumble, LCD ghosting and
+   PokeMini's `.eep` saves work too. Not yet: infrared, and hardware tests for docs/OPEN.md 72-81.
 7. The Game Master, then the Game.com.
 8. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.

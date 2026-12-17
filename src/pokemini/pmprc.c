@@ -263,21 +263,32 @@ void pmLcdWrite(unsigned reg, uint8_t data) {
 }
 
 // The picture: a lit pixel dark, an unlit one light, in plain greys that the contrast moves (lit pixels fade
-// below 0x20, unlit ones darken above 0x30), a guess until the panel is measured. The LCD's slow response
-// (ghosting) and the grey levels games make by flickering frames aren't modelled yet.
+// below 0x20, unlit ones darken above 0x30), a guess until the panel is measured.
+//
+// The panel's liquid crystal turns slowly, and games make greys by drawing a pixel lit in some frames and not
+// in others. So each pixel's shade moves halfway to where the frame puts it at each frame (each wrap of the
+// PRC's counter, which refreshes the panel), and the picture shows the shade halfway through that move. A
+// pixel lit every other frame then shows a steady half grey, and one lit two frames in three two thirds. These
+// rates are ours, not measured; pm.rawFrames shows each frame as drawn instead. The shades are kept either way,
+// so turning it on and off doesn't change the machine.
 void pmLcdPicture(void) {
 	struct PmLcd const* const l = &M.lcd;
 	int const lit = l->contrast < 0x20 ? (0x20 - l->contrast) * 6 : 0;
 	int const unlit = 255 - (l->contrast > 0x30 ? (l->contrast - 0x30) * 8 : 0);
-	uint32_t const on = (uint32_t) lit * 0x010101u, off = (uint32_t) unlit * 0x010101u;
 	for (unsigned y = 0; y < PM_HEIGHT; y++) {
 		unsigned const row = l->reverseRows ? 63 - y : y;
 		unsigned const line = (row + l->startLine) & 63;
 		const uint8_t* const page = l->ram[line >> 3];
 		for (unsigned x = 0; x < PM_WIDTH; x++) {
 			bool pixel = page[x] >> (line & 7) & 1;
-			pixel = (pixel ^ l->invert) | l->allOn;
-			pm.picture[y * PM_WIDTH + x] = l->on && pixel ? on : off;
+			pixel = ((pixel ^ l->invert) | l->allOn) && l->on;
+			unsigned const i = y * PM_WIDTH + x;
+			int const was = M.shade[i], to = pixel ? 255 : 0, move = to - was;
+			int const now = was + (move > 0 ? (move + 1) / 2 : (move - 1) / 2);
+			M.shade[i] = (uint8_t) now;
+			int const shown = pm.rawFrames ? to : (was + now + 1) / 2;
+			uint32_t const grey = (uint32_t) (unlit + (lit - unlit) * shown / 255);
+			pm.picture[i] = grey * 0x010101u;
 		}
 	}
 }
