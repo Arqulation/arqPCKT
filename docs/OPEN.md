@@ -522,8 +522,10 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
 84. **The Black-and-White Palette** maps the screen's greys from a dark to a light colour of our own choosing;
     the greys stay the console's.
 85. **The WonderSwan boot ROMs** are found by MAME's sizes and CRCs (`wswan.zip`, `wscolor.zip`). No dump of the
-    SwanCrystal's is listed with a CRC, so `swancrystal_boot.rom` is taken by its name and size alone. None has
-    been tried here.
+    SwanCrystal's is listed with a CRC, so `swancrystal_boot.rom` is taken by its name and size alone. MAME's
+    WonderSwan and WonderSwan Color boot ROMs were tried on 26 games and a Bandai test program (14
+    black-and-white, 13 Color): the logo shows and each starts, with run-ahead and states repeating. The
+    SwanCrystal's hasn't been tried; without it the game starts at once.
 
 ## The Game Master (`src/gmaster`)
 
