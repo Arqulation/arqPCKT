@@ -242,6 +242,8 @@ void wsSetTime(int64_t now);
 // The console's own EEPROM (owner, settings), which ares keeps with the console rather than the game:
 // NULL and 0 for the Pocket Challenge V2, which has none
 uint8_t* wsConsoleEeprom(size_t* size);
+// The console's EEPROM as the factory leaves it (its owner's name and settings cleared)
+void wsConsoleFactory(void);
 
 size_t wsStateSize(void);
 void wsStateSave(uint8_t* data);

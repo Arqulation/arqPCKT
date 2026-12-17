@@ -513,3 +513,14 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
     register reads it (the wiki's table). Unchecked on hardware.
 82. **The RAM a frontend sees** is 8 KiB: RAM, then the registers as read, then 0xFF, as other Pokémon
     Mini emulators give it, so achievement sets made with them read the same addresses.
+
+## The frontend (`src/pckt.c`, `libretro/libretro.c`)
+
+83. **LCD Ghosting on the WonderSwans and Neo Geo Pockets** shows each frame half and half with the last, as
+    ares's interframe blending does: a model of the slow screens, not a measurement. The last frame is in
+    the state, so run-ahead and states show what a plain run does.
+84. **The Black-and-White Palette** maps the screen's greys from a dark to a light colour of our own choosing;
+    the greys stay the console's.
+85. **The WonderSwan boot ROMs** are found by MAME's sizes and CRCs (`wswan.zip`, `wscolor.zip`). No dump of the
+    SwanCrystal's is listed with a CRC, so `swancrystal_boot.rom` is taken by its name and size alone. None has
+    been tried here.

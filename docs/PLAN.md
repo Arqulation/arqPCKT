@@ -32,9 +32,10 @@
 3. The WonderSwan and the Pocket Challenge V2: memory map, interrupts, timers, display, sound, EEPROM,
    mappers, keys, rotation. Then every set swept headless, and pictures and traces compared with ares's.
    **Done**: the same pictures and sound as ares over every game (docs/OPEN.md, where the port isn't
-   ares). Not yet: the console's EEPROM and WonderWitch flash kept between runs, a boot ROM option.
+   ares). The console's EEPROM is kept between runs (Console Memory), a WonderWitch's flash in its save,
+   and the boot ROM is an option (untried: no dump to hand).
 4. The WonderSwan Color and SwanCrystal: colour modes, DMA, Hyper Voice. **Done**, with milestone 3
-   (ares has them together). Not yet: the SwanCrystal as a choice in the frontend.
+   (ares has them together). The SwanCrystal is a choice in the frontend (WonderSwan Model).
 5. The Neo Geo Pocket and Color: the TLCS-900/H (Arqulators), K1GE/K2GE, the Z80, the T6W28 and DACs,
    flash saves, the BIOS.
 6. The Pokémon Mini: the S1C88, display, timers, sound, rumble, infrared, clock. **Running**: the

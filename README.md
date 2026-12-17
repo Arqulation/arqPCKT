@@ -4,10 +4,8 @@ A libretro core, with its own standalone app, for small handhelds, for ARM and x
 WonderSwan, WonderSwan Color and SwanCrystal, the Pocket Challenge V2, the Neo Geo Pocket and Neo Geo
 Pocket Color, the Pokémon Mini, the Game Master and the Game.com.
 
-**Early days.** The WonderSwan, WonderSwan Color and Pocket Challenge V2 play, ported from ares; a
-WonderSwan Color game runs on a WonderSwan Color (the SwanCrystal is in the core, not offered yet). The
-other systems' games and BIOS files load, and their screen stays black until they're ported
-(docs/PLAN.md). Where the port does what ares doesn't, it is listed in docs/OPEN.md.
+The WonderSwans and Neo Geo Pockets play, ported from ares, and the Pokémon Mini, written from its
+documents. The Game Master and Game.com are being written. Where the port does what ares doesn't, it is listed in docs/OPEN.md.
 
 ## Legal
 
@@ -39,6 +37,16 @@ boot ROM leaves when it hands over; no boot ROM is needed.
 The menu shows only the options for the system being played. On 64-bit ARM the Neo Geo Pockets' CPU
 runs on a recompiler (System > CPU Emulation; Interpreter gives the same timing and results, slower).
 Save states and run-ahead work on every system.
+
+- **System**: CPU Emulation; WonderSwan Model (each game on its own console, or every one on a WonderSwan
+  Color or SwanCrystal); WonderSwan Boot ROM (MAME's `wswan.zip` or `wscolor.zip`, or
+  `swancrystal_boot.rom`, in the system folder); Neo Geo Pocket Model (black-and-white games on a Color);
+  Console Memory (what the console's battery keeps between games: a WonderSwan's owner and settings, a
+  Neo Geo Pocket's settings and clock, a Pokémon Mini's clock).
+- **Video**: LCD Ghosting (each frame blended into the last, as the slow screens did; on by default) and
+  the Black-and-White Palette.
+- **Input**: Rumble (the Pokémon Mini's).
+- **Media and Saves**: the Pokémon Mini's EEPROM, per game or shared.
 
 ## Controls
 

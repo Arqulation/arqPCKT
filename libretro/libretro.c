@@ -39,15 +39,35 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Restart.",
 		NULL, "system", { { "recompiler", "Recompiler" }, { "interpreter", "Interpreter" }, { NULL, NULL } },
 		"recompiler" },
+	{ "arq_pckt_ws_model", "WonderSwan Model", NULL,
+		"Which WonderSwan plays the WonderSwans' games: each on its own (a WonderSwan game on a WonderSwan, a "
+		"Color game on a Color), every one on a WonderSwan Color, or every one on a SwanCrystal, whose screen "
+		"shows colours brighter and with less blur. Applies on Restart.",
+		NULL, "system", { { "own", "Each on Its Own" }, { "color", "WonderSwan Color" }, { "crystal", "SwanCrystal" },
+		{ NULL, NULL } }, "own" },
+	{ "arq_pckt_ws_boot", "WonderSwan Boot ROM", NULL,
+		"On: the console's boot ROM runs first, with its logo, as the console starts. It is found in the system folder: MAME's wswan.zip and wscolor.zip, or "
+		"swancrystal_boot.rom. Off: the game starts at once. Applies on Restart.",
+		NULL, "system", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "disabled" },
+	{ "arq_pckt_ngp_model", "Neo Geo Pocket Model", NULL,
+		"Which console plays black-and-white Neo Geo Pocket games: a Neo Geo Pocket, or a Neo Geo Pocket Color, "
+		"as many were played (it needs ngpcbios.rom, and shares the Color's settings and clock). Applies on "
+		"Restart.",
+		NULL, "system", { { "own", "Neo Geo Pocket" }, { "color", "Neo Geo Pocket Color" }, { NULL, NULL } }, "own" },
 	{ "arq_pckt_console_memory", "Console Memory", NULL,
-		"Kept: a Neo Geo Pocket remembers its settings and clock from one game to the next, and a Pokemon "
-		"mini its clock, as their batteries keep them. Cleared: each start and reset is a console whose "
-		"battery ran out, so it asks for the language and the time again.",
+		"Kept: the console remembers what its battery keeps from one game to the next: a WonderSwan its "
+		"owner's name and settings, a Neo Geo Pocket its settings and clock, a Pokemon mini its clock. "
+		"Cleared: each start and reset is a console whose battery ran out.",
 		NULL, "system", { { "Kept", NULL }, { "Cleared", "Cleared at Each Start" }, { NULL, NULL } }, "Kept" },
 	{ "arq_pckt_lcd_ghosting", "LCD Ghosting", NULL,
-		"On: a Pokemon mini's slow LCD blends each frame into the last, so the greys games make by flickering "
-		"pixels show as greys. Off: each frame as drawn.",
+		"On: the console's slow LCD blends each frame into the last, so what games make by flickering pixels "
+		"(greys, see-through shadows) shows as it did on the console. Off: each frame as drawn, sharper in "
+		"motion.",
 		NULL, "video", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_pckt_palette", "Black-and-White Palette", NULL,
+		"The colours a black-and-white screen is shown in: greys as the console's, or tinted.",
+		NULL, "video", { { "grey", "Grey" }, { "green", "Green" }, { "blue", "Blue" }, { "amber", "Amber" },
+		{ "inverted", "Inverted" }, { NULL, NULL } }, "grey" },
 	{ "arq_pckt_rumble", "Rumble", NULL,
 		"The Pokemon mini's rumble motor runs the controller's rumble.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
@@ -348,18 +368,26 @@ static void consoleWrite(void) {
 	free(data);
 }
 
+// A black-and-white Neo Geo Pocket game, played on a Color (Neo Geo Pocket Model)
+static bool ngpMonoGame;
+
 // The options shown: those for the system the game is for
 static void showOptions(void) {
 	enum PcktSystem const system = pckt.system;
 	bool const pokemonMini = system == PCKT_POKEMON_MINI;
 	bool const neoGeoPocket = system == PCKT_NEOGEO_POCKET || system == PCKT_NEOGEO_POCKET_COLOR;
+	bool const swan = system == PCKT_WONDERSWAN || system == PCKT_WONDERSWAN_COLOR;
 	const struct {
 		const char* key;
 		bool shown;
 	} shown[] = {
 		{ "arq_pckt_cpu_core", pcktHasRecompiler(system) },
-		{ "arq_pckt_console_memory", neoGeoPocket || pokemonMini },
-		{ "arq_pckt_lcd_ghosting", pokemonMini },
+		{ "arq_pckt_ws_model", swan },
+		{ "arq_pckt_ws_boot", swan },
+		{ "arq_pckt_console_memory", neoGeoPocket || pokemonMini || swan },
+		{ "arq_pckt_ngp_model", system == PCKT_NEOGEO_POCKET || (system == PCKT_NEOGEO_POCKET_COLOR && ngpMonoGame) },
+		{ "arq_pckt_lcd_ghosting", true },
+		{ "arq_pckt_palette", pcktMonochrome(&pckt) },
 		{ "arq_pckt_rumble", pokemonMini },
 		{ "arq_pckt_eeprom", pokemonMini },
 	};
@@ -375,6 +403,12 @@ static bool rumbleOn, rumbleShown;
 
 static void readOptions(void) {
 	pckt.rawFrames = optionIs(environ_cb, "arq_pckt_lcd_ghosting", "disabled");
+	static const struct OptionChoice palettes[] = {
+		{ "grey", PCKT_PALETTE_GREY }, { "green", PCKT_PALETTE_GREEN }, { "blue", PCKT_PALETTE_BLUE },
+		{ "amber", PCKT_PALETTE_AMBER }, { "inverted", PCKT_PALETTE_INVERTED },
+	};
+	pckt.palette = (enum PcktPalette) optionChoice(environ_cb, "arq_pckt_palette", palettes,
+		sizeof palettes / sizeof *palettes, PCKT_PALETTE_GREY);
 	rumbleOn = !optionIs(environ_cb, "arq_pckt_rumble", "disabled");
 }
 
@@ -598,8 +632,9 @@ static bool unpack(const struct retro_game_info* game, const uint8_t** data, siz
 	return *data != NULL && *system != PCKT_SYSTEMS;
 }
 
+// By size and CRC; one without a known CRC (crc 0) by size alone, and only loose, under its own name
 static bool matches(const uint8_t* data, size_t size, const struct PcktBios* b) {
-	return data && size == b->size && (uint32_t) crc32(0, data, (uInt) size) == b->crc;
+	return data && size == b->size && (!b->crc || (uint32_t) crc32(0, data, (uInt) size) == b->crc);
 }
 
 // A BIOS file from the system folder, found by its size and CRC: under its MAME name loose, or in any
@@ -616,6 +651,9 @@ static uint8_t* findBios(const struct PcktBios* b, size_t* size) {
 		return data;
 	}
 	free(data);
+	if (!b->zip || !b->crc) {
+		return NULL;
+	}
 	// Its own set first, then the others'
 	const char* zips[2 * PCKT_SYSTEMS + 1] = { b->zip };
 	size_t count = 1;
@@ -666,6 +704,10 @@ bool retro_load_game(const struct retro_game_info* game) {
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
+	ngpMonoGame = system == PCKT_NEOGEO_POCKET && optionIs(environ_cb, "arq_pckt_ngp_model", "color");
+	if (ngpMonoGame) {
+		system = PCKT_NEOGEO_POCKET_COLOR;
+	}
 	const struct PcktSystemInfo* const info = pcktSystemInfo(system);
 	uint8_t* bios[2] = { NULL, NULL };
 	size_t biosSize[2] = { 0, 0 };
@@ -683,7 +725,23 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 	}
 	pcktSetRecompiler(!optionIs(environ_cb, "arq_pckt_cpu_core", "interpreter"));
+	pcktSetSwan(optionIs(environ_cb, "arq_pckt_ws_model", "crystal") ? PCKT_SWAN_CRYSTAL
+		: optionIs(environ_cb, "arq_pckt_ws_model", "color") ? PCKT_SWAN_COLOR : PCKT_SWAN_OWN);
+	// The WonderSwans' boot ROM, if wanted and found
+	const struct PcktBios* const bootWanted = optionIs(environ_cb, "arq_pckt_ws_boot", "enabled") ? pcktBootRom(system) : NULL;
+	size_t bootSize = 0;
+	uint8_t* const boot = bootWanted ? findBios(bootWanted, &bootSize) : NULL;
+	if (bootWanted && !boot) {
+		static char text[512];
+		snprintf(text, sizeof(text), "arqPCKT: %s isn't in the system folder (%s%s%s), so the game starts at once",
+			bootWanted->what, bootWanted->loose, bootWanted->zip ? ", or in " : "", bootWanted->zip ? bootWanted->zip : "");
+		struct retro_message message = { text, 360 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
+	pcktSetBootRom(boot, bootSize);
 	bool const ok = pcktLoad(&pckt, system, data, size, (const uint8_t* const*) bios, biosSize);
+	pcktSetBootRom(NULL, 0);
+	free(boot);
 	free(bios[0]);
 	free(bios[1]);
 	free(unpacked);

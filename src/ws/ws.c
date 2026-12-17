@@ -689,6 +689,10 @@ static void consoleEeprom(void) {
 	}
 }
 
+void wsConsoleFactory(void) {
+	consoleEeprom();
+}
+
 static uint32_t roundUp(uint32_t size) {
 	uint32_t r = 1;
 	while (r < size) {

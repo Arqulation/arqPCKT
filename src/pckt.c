@@ -93,6 +93,42 @@ static uint8_t* copy(const uint8_t* data, size_t size) {
 	return c;
 }
 
+static enum PcktSwan swanWanted;
+static const uint8_t* bootRom;
+static size_t bootRomSize;
+
+void pcktSetSwan(enum PcktSwan swan) {
+	swanWanted = swan;
+}
+
+static enum WsModel swanModel(enum PcktSystem system) {
+	if (system == PCKT_POCKET_CHALLENGE_V2) {
+		return WS_POCKET_CHALLENGE_V2;
+	}
+	if (swanWanted == PCKT_SWAN_CRYSTAL) {
+		return WS_SWANCRYSTAL;
+	}
+	return swanWanted == PCKT_SWAN_COLOR || system == PCKT_WONDERSWAN_COLOR ? WS_WONDERSWAN_COLOR : WS_WONDERSWAN;
+}
+
+static const struct PcktBios bootRoms[] = {
+	[WS_WONDERSWAN] = { "the WonderSwan's boot ROM", "wswan_boot.rom", "wswan.zip", 0x1000, 0x7f35f890 },
+	[WS_WONDERSWAN_COLOR] = { "the WonderSwan Color's boot ROM", "wscolor_boot.rom", "wscolor.zip", 0x2000, 0xcb06d9c3 },
+	[WS_SWANCRYSTAL] = { "the SwanCrystal's boot ROM", "swancrystal_boot.rom", NULL, 0x2000, 0 },
+};
+
+const struct PcktBios* pcktBootRom(enum PcktSystem system) {
+	if (system != PCKT_WONDERSWAN && system != PCKT_WONDERSWAN_COLOR) {
+		return NULL;
+	}
+	return &bootRoms[swanModel(system)];
+}
+
+void pcktSetBootRom(const uint8_t* data, size_t size) {
+	bootRom = data;
+	bootRomSize = data ? size : 0;
+}
+
 bool pcktHasRecompiler(enum PcktSystem system) {
 	return NGP_JIT_BACKEND && isNeoGeoPocket(system);
 }
@@ -125,9 +161,9 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 		ok = ok && p->bios[i];
 	}
 	if (ok && isWonderSwan(system)) {
-		enum WsModel const model = system == PCKT_WONDERSWAN ? WS_WONDERSWAN
-			: system == PCKT_WONDERSWAN_COLOR ? WS_WONDERSWAN_COLOR : WS_POCKET_CHALLENGE_V2;
-		ok = wsLoad(model, rom, romSize, NULL, 0);
+		enum WsModel const model = swanModel(system);
+		bool const boot = model != WS_POCKET_CHALLENGE_V2 && bootRom && bootRomSize == bootRoms[model].size;
+		ok = wsLoad(model, rom, romSize, boot ? bootRom : NULL, boot ? bootRomSize : 0);
 	}
 	if (ok && isNeoGeoPocket(system)) {
 		ok = ngpLoad(system == PCKT_NEOGEO_POCKET ? NGP_MONO : NGP_COLOR, rom, romSize, p->bios[0], p->biosSize[0]);
@@ -162,6 +198,7 @@ void pcktUnload(struct Pckt* p) {
 
 void pcktReset(struct Pckt* p) {
 	memset(p->picture, 0, sizeof p->picture);
+	memset(p->lastFrame, 0, sizeof p->lastFrame);
 	p->soundFrames = 0;
 	p->frame = 0;
 	p->soundCarry = 0;
@@ -183,6 +220,49 @@ void pcktSetTime(struct Pckt* p, int64_t now) {
 	p->now = now;
 }
 
+// The picture as shown. A WonderSwan's and Neo Geo Pocket's LCD is slow: each frame is shown half and half
+// with the last, as ares's interframe blending does, so flickered pixels show as their blend. A black-and-white
+// screen's greys are then shown in the palette's colours, from its dark to its light one.
+static const uint32_t paletteEnds[PCKT_PALETTES][2] = {
+	[PCKT_PALETTE_GREY] = { 0x000000, 0xffffff },
+	[PCKT_PALETTE_GREEN] = { 0x1c2a14, 0xb8c89a },
+	[PCKT_PALETTE_BLUE] = { 0x0a1638, 0x9cc4f2 },
+	[PCKT_PALETTE_AMBER] = { 0x301000, 0xf6b04c },
+	[PCKT_PALETTE_INVERTED] = { 0xffffff, 0x000000 },
+};
+
+bool pcktMonochrome(const struct Pckt* p) {
+	return (isWonderSwan(p->system) && (ws.model == WS_WONDERSWAN || ws.model == WS_POCKET_CHALLENGE_V2)) ||
+		(isNeoGeoPocket(p->system) && ngp.m.model == NGP_MONO) || isPokemonMini(p->system);
+}
+
+static void showPalette(struct Pckt* p, size_t pixels) {
+	if (p->palette == PCKT_PALETTE_GREY || p->palette >= PCKT_PALETTES || !pcktMonochrome(p)) {
+		return;
+	}
+	uint32_t table[256];
+	uint32_t const dark = paletteEnds[p->palette][0], light = paletteEnds[p->palette][1];
+	for (int v = 0; v < 256; v++) {
+		uint32_t c = 0;
+		for (int shift = 0; shift < 24; shift += 8) {
+			int const d = (int) (dark >> shift & 0xff), l = (int) (light >> shift & 0xff);
+			c |= (uint32_t) (d + (l - d) * v / 255) << shift;
+		}
+		table[v] = c;
+	}
+	for (size_t i = 0; i < pixels; i++) {
+		p->picture[i] = table[p->picture[i] >> 8 & 0xff]; // the green channel: the greys are even
+	}
+}
+
+static void showBlended(struct Pckt* p, const uint32_t* drawn, size_t pixels) {
+	for (size_t i = 0; i < pixels; i++) {
+		uint32_t const now = drawn[i], last = p->lastFrame[i];
+		p->picture[i] = p->rawFrames ? now : ((now & 0xfefefe) >> 1) + ((last & 0xfefefe) >> 1) + (now & last & 0x010101);
+		p->lastFrame[i] = now;
+	}
+}
+
 static void wonderSwanFrame(struct Pckt* p) {
 	wsSetTime(p->now);
 	if (ws.hasRtc && !p->clockCaughtUp) {
@@ -191,9 +271,8 @@ static void wonderSwanFrame(struct Pckt* p) {
 	}
 	p->clockCaughtUp = true;
 	if (wsRunFrame(p->buttons)) {
-		for (unsigned y = 0; y < WS_HEIGHT; y++) {
-			memcpy(p->picture + y * WS_WIDTH, ws.picture + y * WS_WIDTH, WS_WIDTH * sizeof *p->picture);
-		}
+		showBlended(p, ws.picture, WS_WIDTH * WS_HEIGHT);
+		showPalette(p, WS_WIDTH * WS_HEIGHT);
 	}
 	p->soundFrames = ws.soundFrames;
 	memcpy(p->sound, ws.sound, ws.soundFrames * 2 * sizeof *p->sound);
@@ -206,7 +285,8 @@ static void wonderSwanFrame(struct Pckt* p) {
 
 static void neoGeoPocketFrame(struct Pckt* p) {
 	ngpRunFrame(p->buttons);
-	memcpy(p->picture, ngp.picture, sizeof ngp.picture);
+	showBlended(p, ngp.picture, NGP_WIDTH * NGP_HEIGHT);
+	showPalette(p, NGP_WIDTH * NGP_HEIGHT);
 	p->soundFrames = ngp.soundFrames;
 	memcpy(p->sound, ngp.sound, ngp.soundFrames * 2 * sizeof *p->sound);
 	p->frame++;
@@ -216,6 +296,7 @@ static void pokemonMiniFrame(struct Pckt* p) {
 	pm.rawFrames = p->rawFrames;
 	pmRunFrame(p->buttons);
 	memcpy(p->picture, pm.picture, sizeof pm.picture);
+	showPalette(p, PM_WIDTH * PM_HEIGHT);
 	p->soundFrames = pm.soundFrames;
 	memcpy(p->sound, pm.sound, pm.soundFrames * 2 * sizeof *p->sound);
 	p->rumble = pm.rumbled;
@@ -307,16 +388,34 @@ uint32_t pcktSaveFileChanges(const struct Pckt* p) {
 	return isNeoGeoPocket(p->system) ? ngp.flashChanges : 0;
 }
 
+// A WonderSwan's is its EEPROM (its owner's name, birthday and settings), as the model's file
+static bool hasConsoleEeprom(enum PcktSystem system) {
+	return isWonderSwan(system) && ws.model != WS_POCKET_CHALLENGE_V2;
+}
+
 const char* pcktConsoleName(const struct Pckt* p) {
+	if (hasConsoleEeprom(p->system)) {
+		return ws.model == WS_SWANCRYSTAL ? "swancrystal" : ws.model == WS_WONDERSWAN_COLOR ? "wonderswancolor"
+			: "wonderswan";
+	}
 	return p->system == PCKT_NEOGEO_POCKET ? "ngp" : p->system == PCKT_NEOGEO_POCKET_COLOR ? "ngpc"
 		: isPokemonMini(p->system) ? "pokemini" : NULL;
 }
 
 size_t pcktConsoleSize(const struct Pckt* p) {
-	return isNeoGeoPocket(p->system) ? NGP_CONSOLE_SIZE : isPokemonMini(p->system) ? PM_CONSOLE_SIZE : 0;
+	size_t eeprom = 0;
+	if (hasConsoleEeprom(p->system)) {
+		wsConsoleEeprom(&eeprom);
+	}
+	return isNeoGeoPocket(p->system) ? NGP_CONSOLE_SIZE : isPokemonMini(p->system) ? PM_CONSOLE_SIZE : eeprom;
 }
 
 void pcktConsoleSave(const struct Pckt* p, uint8_t* data) {
+	if (hasConsoleEeprom(p->system)) {
+		size_t size;
+		const uint8_t* const eeprom = wsConsoleEeprom(&size);
+		memcpy(data, eeprom, size);
+	}
 	if (isNeoGeoPocket(p->system)) {
 		ngpConsoleSave(data, p->now);
 	}
@@ -326,8 +425,16 @@ void pcktConsoleSave(const struct Pckt* p, uint8_t* data) {
 }
 
 bool pcktConsoleLoad(struct Pckt* p, const uint8_t* data, size_t size, int64_t now) {
-	bool const loaded = isNeoGeoPocket(p->system) ? ngpConsoleLoad(data, size, now)
+	bool loaded = isNeoGeoPocket(p->system) ? ngpConsoleLoad(data, size, now)
 		: isPokemonMini(p->system) && pmConsoleLoad(data, size, now);
+	if (hasConsoleEeprom(p->system)) {
+		size_t room;
+		uint8_t* const eeprom = wsConsoleEeprom(&room);
+		loaded = eeprom && size == room;
+		if (loaded) {
+			memcpy(eeprom, data, size);
+		}
+	}
 	if (!loaded) {
 		return false;
 	}
@@ -336,6 +443,9 @@ bool pcktConsoleLoad(struct Pckt* p, const uint8_t* data, size_t size, int64_t n
 }
 
 void pcktConsoleClear(struct Pckt* p) {
+	if (hasConsoleEeprom(p->system)) {
+		wsConsoleFactory();
+	}
 	if (isNeoGeoPocket(p->system)) {
 		ngpConsoleClear();
 	}
@@ -345,8 +455,10 @@ void pcktConsoleClear(struct Pckt* p) {
 	pcktReset(p);
 }
 
-// A state: "PCKT", its version, the system, the frame count and the sound's carry, then the machine's
-enum { STATE_VERSION = 4, STATE_SIZE = 4 + 4 + 4 + 8 + 8 };
+// A state: "PCKT", its version, the system, the frame count and the sound's carry, the last frame drawn
+// (lastFrame), then the machine's
+enum { STATE_VERSION = 5, STATE_HEADER = 4 + 4 + 4 + 8 + 8,
+	STATE_SIZE = STATE_HEADER + PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT * 4 };
 
 size_t pcktStateSize(const struct Pckt* p) {
 	return STATE_SIZE + (isWonderSwan(p->system) ? wsStateSize() : isNeoGeoPocket(p->system) ? ngpStateSize()
@@ -370,6 +482,7 @@ bool pcktSave(const struct Pckt* p, uint8_t* data) {
 	put32(data + 12, (uint32_t) p->frame);
 	put32(data + 16, (uint32_t) (p->frame >> 32));
 	memcpy(data + 20, &p->soundCarry, 8);
+	memcpy(data + STATE_HEADER, p->lastFrame, sizeof p->lastFrame);
 	if (isWonderSwan(p->system)) {
 		wsStateSave(data + STATE_SIZE);
 	}
@@ -407,5 +520,6 @@ bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
 	}
 	p->frame = get32(data + 12) | (uint64_t) get32(data + 16) << 32;
 	p->soundCarry = carry;
+	memcpy(p->lastFrame, data + STATE_HEADER, sizeof p->lastFrame);
 	return true;
 }

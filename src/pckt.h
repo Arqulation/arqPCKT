@@ -69,6 +69,10 @@ enum {
 	PCKT_PM_SHAKE = 1 << 8, // the shock sensor: the console shaken
 };
 
+// The palettes for black-and-white screens: greys, then tinted as some players like them
+enum PcktPalette { PCKT_PALETTE_GREY, PCKT_PALETTE_GREEN, PCKT_PALETTE_BLUE, PCKT_PALETTE_AMBER, PCKT_PALETTE_INVERTED,
+	PCKT_PALETTES };
+
 // The memories a frontend keeps or looks into
 enum PcktMemory {
 	PCKT_MEMORY_SAVE,  // the cartridge's battery-backed SRAM or its EEPROM (a Neo Geo Pocket's: pcktSaveFile;
@@ -96,9 +100,15 @@ struct Pckt {
 	unsigned rotation;
 	// The rumble motor ran during the last frame (a Pokemon mini's)
 	bool rumble;
-	// Each frame shown as drawn, without the LCD's slow response that turns flickering pixels grey (a
-	// Pokemon mini's); the frontend's choice
+	// Each frame shown as drawn, without the LCD's slow response that blends each frame into the last and
+	// turns flickering pixels grey; the frontend's choice
 	bool rawFrames;
+	// The colours a black-and-white screen is shown in (the WonderSwan's, Neo Geo Pocket's and Pokemon mini's);
+	// the frontend's choice
+	enum PcktPalette palette;
+	// The last frame as drawn, which the LCD's slow response blends the next into (in a state, so run-ahead
+	// and states show what a plain run does)
+	uint32_t lastFrame[PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT];
 	// Frames since power on, and the sound's fraction of a sample carried between frames
 	uint64_t frame;
 	double soundCarry;
@@ -110,7 +120,20 @@ struct Pckt {
 // Whether a system's CPU has a recompiler on this host (the Neo Geo Pockets' on 64-bit ARM), and whether it
 // runs the CPU from the next pcktLoad (else the interpreter does, with the same timing and results)
 bool pcktHasRecompiler(enum PcktSystem system);
+// Whether the game loaded shows on a black-and-white screen (which p->palette colours)
+bool pcktMonochrome(const struct Pckt* p);
 void pcktSetRecompiler(bool on);
+
+// Which WonderSwan the WonderSwans' games run on, from the next pcktLoad: each on its own (a WonderSwan game
+// on a WonderSwan, a Color game on a Color), every one on a WonderSwan Color, or every one on a SwanCrystal
+enum PcktSwan { PCKT_SWAN_OWN, PCKT_SWAN_COLOR, PCKT_SWAN_CRYSTAL };
+void pcktSetSwan(enum PcktSwan swan);
+// The boot ROM, optional, that the next pcktLoad of a system's game would run first (its logo and its
+// settings menu), NULL for a system without one: MAME's for the WonderSwan and Color, and the SwanCrystal's
+// by its name alone (crc 0), no dump's CRC being published. pcktSetBootRom hands it to the next pcktLoad
+// (copied there; NULL for none).
+const struct PcktBios* pcktBootRom(enum PcktSystem system);
+void pcktSetBootRom(const uint8_t* data, size_t size);
 
 // The game and the system's BIOS files (bios[i] NULL where the system needs none) are copied. False if
 // any is missing or the wrong size.
