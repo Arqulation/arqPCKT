@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
+#include "linkmodes.h"
 #include "options.h"
 #include "pckt.h"
 
@@ -29,6 +30,15 @@ static struct Pckt pckt;
 static bool loaded;
 
 #define EXTENSIONS "ws|wsc|pc2|ngp|ngc|npc|min|bin|tgc"
+
+// Screen Layout, for Link Mode Together
+enum { SCREENS_SIDE, SCREENS_STACKED, SCREENS_PLAYER1, SCREENS_PLAYER2 };
+static int screens;
+
+static void screensSize(unsigned w, unsigned h, unsigned* W, unsigned* H) {
+	*W = togetherRunning() && screens == SCREENS_SIDE ? 2 * w : w;
+	*H = togetherRunning() && screens == SCREENS_STACKED ? 2 * h : h;
+}
 
 // Keys and values match saved configurations; labels are what the menu shows. The sections and their
 // order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator.
@@ -71,6 +81,18 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_pckt_rumble", "Rumble", NULL,
 		"The Pokemon mini's rumble motor runs the controller's rumble.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_pckt_link_mode", "Link Mode", NULL,
+		"Two consoles joined by the link cable, for games two play. Together: both consoles on every device, "
+		"player 2's controller on the second (for two on one device, or RetroArch's netplay, which then keeps "
+		"them in step). Separate: one console on each device, joined through RetroArch's netplay. Player 2's "
+		"saves are in arqPCKT Together in the save folder. Applies on Restart.",
+		NULL, "link", { { "off", "Off" }, { "together", "Together" }, { "separate", "Separate" }, { NULL, NULL } },
+		"off" },
+	{ "arq_pckt_link_screens", "Screen Layout", NULL,
+		"With Link Mode Together, how the two screens are shown, and whose sound is heard: both, or the one "
+		"shown.",
+		NULL, "link", { { "side", "Side by Side" }, { "stacked", "Top and Bottom" }, { "player1", "Player 1 Only" },
+		{ "player2", "Player 2 Only" }, { NULL, NULL } }, "side" },
 	{ "arq_pckt_eeprom", "Pokemon Mini EEPROM", "EEPROM",
 		"Per Game: each Pokemon mini game keeps its own save. Shared: one EEPROM for every game, as the "
 		"console has, so the clock set in one game holds in all, and like the console's it has room for only a "
@@ -84,6 +106,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The CPU and the console's own memory." },
 	{ "video", "Video", "How the screen is shown." },
 	{ "input", "Input", "The controller." },
+	{ "link", "Link", "Two consoles joined by the link cable." },
 	{ "media", "Media and Saves", "Where saves are kept." },
 	{ NULL, NULL, NULL },
 };
@@ -148,8 +171,9 @@ void retro_get_system_info(struct retro_system_info* info) {
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
 	const struct PcktSystemInfo* const s = pcktSystemInfo(loaded ? pckt.system : PCKT_WONDERSWAN);
-	info->geometry = (struct retro_game_geometry) { s->width, s->height, PCKT_MAX_WIDTH, PCKT_MAX_HEIGHT,
-		(float) s->width / (float) s->height };
+	unsigned W, H;
+	screensSize(s->width, s->height, &W, &H);
+	info->geometry = (struct retro_game_geometry) { W, H, 2 * PCKT_MAX_WIDTH, 2 * PCKT_MAX_HEIGHT, (float) W / (float) H };
 	info->timing.fps = s->fps;
 	info->timing.sample_rate = s->soundRate;
 }
@@ -390,6 +414,8 @@ static void showOptions(void) {
 		{ "arq_pckt_palette", pcktMonochrome(&pckt) },
 		{ "arq_pckt_rumble", pokemonMini },
 		{ "arq_pckt_eeprom", pokemonMini },
+		{ "arq_pckt_link_mode", pcktHasLink(system) },
+		{ "arq_pckt_link_screens", togetherRunning() },
 	};
 	for (size_t i = 0; i < sizeof shown / sizeof *shown; i++) {
 		struct retro_core_option_display display = { shown[i].key, shown[i].shown };
@@ -410,6 +436,10 @@ static void readOptions(void) {
 	pckt.palette = (enum PcktPalette) optionChoice(environ_cb, "arq_pckt_palette", palettes,
 		sizeof palettes / sizeof *palettes, PCKT_PALETTE_GREY);
 	rumbleOn = !optionIs(environ_cb, "arq_pckt_rumble", "disabled");
+	static const struct OptionChoice layouts[] = {
+		{ "side", SCREENS_SIDE }, { "stacked", SCREENS_STACKED }, { "player1", SCREENS_PLAYER1 }, { "player2", SCREENS_PLAYER2 },
+	};
+	screens = optionChoice(environ_cb, "arq_pckt_link_screens", layouts, sizeof layouts / sizeof *layouts, SCREENS_SIDE);
 }
 
 static void showRumble(bool on) {
@@ -430,6 +460,7 @@ void retro_reset(void) {
 		} else {
 			pcktReset(&pckt);
 		}
+		togetherReset();
 	}
 }
 
@@ -567,6 +598,56 @@ static void showRotation(void) {
 	}
 }
 
+// Together's two screens as Screen Layout has them, and the sound of those shown
+
+static void showBoth(unsigned w, unsigned h) {
+	static uint32_t both[4 * PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT];
+	static int16_t sound[2 * PCKT_SOUND_FRAMES];
+	static unsigned toldW, toldH;
+	unsigned sw, sh;
+	const uint32_t* const second = togetherPicture(&sw, &sh);
+	unsigned W, H;
+	screensSize(w, h, &W, &H);
+	for (unsigned y = 0; y < H; y++) {
+		for (unsigned x = 0; x < W; x++) {
+			unsigned player = screens == SCREENS_PLAYER2 ? 1 : 0, px = x, py = y;
+			if (screens == SCREENS_SIDE && x >= w) {
+				player = 1;
+				px = x - w;
+			} else if (screens == SCREENS_STACKED && y >= h) {
+				player = 1;
+				py = y - h;
+			}
+			uint32_t c = 0;
+			if (player == 0) {
+				c = pckt.picture[py * w + px];
+			} else if (second && px < sw && py < sh) {
+				c = second[py * sw + px];
+			}
+			both[y * W + x] = c;
+		}
+	}
+	if (W != toldW || H != toldH) {
+		struct retro_game_geometry g = { W, H, 2 * PCKT_MAX_WIDTH, 2 * PCKT_MAX_HEIGHT, (float) W / (float) H };
+		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
+		toldW = W;
+		toldH = H;
+	}
+	video_cb(both, W, H, W * sizeof(uint32_t));
+	size_t secondFrames;
+	const int16_t* const secondSound = togetherSound(&secondFrames);
+	size_t const frames = pckt.soundFrames;
+	for (size_t i = 0; i < 2 * frames; i++) {
+		int const a = screens == SCREENS_PLAYER2 ? 0 : pckt.sound[i];
+		int const b = screens == SCREENS_PLAYER1 || i >= 2 * secondFrames ? 0 : secondSound[i];
+		int const m = a + b;
+		sound[i] = (int16_t) (m > 32767 ? 32767 : m < -32768 ? -32768 : m);
+	}
+	if (frames) {
+		audio_batch_cb(sound, frames);
+	}
+}
+
 void retro_run(void) {
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
@@ -592,15 +673,29 @@ void retro_run(void) {
 	}
 	pckt.buttons = held;
 	pcktSetTime(&pckt, (int64_t) time(NULL));
+	linkFrameBegin();
+	if (togetherRunning()) {
+		int16_t second[16];
+		for (unsigned id = 0; id < 16; id++) {
+			second[id] = input_state_cb(1, RETRO_DEVICE_JOYPAD, 0, id);
+		}
+		togetherFrameStart(second);
+	}
 	pcktRunFrame(&pckt);
+	linkFrameEnd();
+	togetherFrameEnd();
 	saveFileWrite(false);
 	sharedWrite(false);
-	if (pckt.soundFrames) {
-		audio_batch_cb(pckt.sound, pckt.soundFrames);
-	}
 	showRotation();
 	showRumble(rumbleOn && pckt.rumble);
 	const struct PcktSystemInfo* const s = pcktSystemInfo(pckt.system);
+	if (togetherRunning()) {
+		showBoth(s->width, s->height);
+		return;
+	}
+	if (pckt.soundFrames) {
+		audio_batch_cb(pckt.sound, pckt.soundFrames);
+	}
 	video_cb(pckt.picture, s->width, s->height, s->width * sizeof(uint32_t));
 }
 
@@ -729,6 +824,35 @@ static uint8_t* findBios(const struct PcktBios* b, size_t* size) {
 	return NULL;
 }
 
+// Link Mode: the second console beside this one, or the cable through netplay
+static void linkStart(const struct retro_game_info* game) {
+	if (!pcktHasLink(pckt.system)) {
+		return;
+	}
+	if (optionIs(environ_cb, "arq_pckt_link_mode", "separate")) {
+		linkSeparate(environ_cb, true);
+		return;
+	}
+	const char* saves = NULL;
+	if (!optionIs(environ_cb, "arq_pckt_link_mode", "together") ||
+		!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) || !saves || !saves[0]) {
+		return;
+	}
+	char folder[1024], error[256];
+	snprintf(folder, sizeof folder, "%s/arqPCKT Together", saves);
+	path_mkdir(folder);
+	if (!togetherStart(environ_cb, game, folder, pcktLinkLookahead(pckt.system), error, sizeof error)) {
+		static char text[400];
+		snprintf(text, sizeof text, "arqPCKT: Link Mode Together couldn't start: %s", error);
+		struct retro_message message = { text, 360 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return;
+	}
+	struct retro_system_av_info av;
+	retro_get_system_av_info(&av);
+	environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &av.geometry);
+}
+
 bool retro_load_game(const struct retro_game_info* game) {
 	loaded = false;
 	if (!game || (!game->data && !game->path)) {
@@ -813,6 +937,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 	environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, (void*) &rotation);
 	rotationShown = 0;
 	showRotation();
+	linkStart(game);
+	showOptions();
 	return true;
 }
 
@@ -829,6 +955,8 @@ void retro_unload_game(void) {
 		saveFileWrite(true);
 		sharedWrite(true);
 		consoleWrite();
+		togetherStop();
+		linkSeparate(environ_cb, false);
 		pcktUnload(&pckt);
 		loaded = false;
 	}
@@ -838,19 +966,24 @@ unsigned retro_get_region(void) {
 	return RETRO_REGION_NTSC;
 }
 
+// With Link Mode Together, the second console and the cable follow this one's
 size_t retro_serialize_size(void) {
-	return loaded ? pcktStateSize(&pckt) : 0;
+	return loaded ? pcktStateSize(&pckt) + togetherStateSize() : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
-	if (!loaded || size < pcktStateSize(&pckt)) {
+	if (!loaded || size < retro_serialize_size()) {
 		return false;
 	}
-	return pcktSave(&pckt, data);
+	return pcktSave(&pckt, data) && (!togetherRunning() || togetherSave((uint8_t*) data + pcktStateSize(&pckt)));
 }
 
 bool retro_unserialize(const void* data, size_t size) {
-	return loaded && pcktLoadState(&pckt, data, size);
+	size_t const own = loaded ? pcktStateSize(&pckt) : 0;
+	if (!loaded || size < own + togetherStateSize()) {
+		return false;
+	}
+	return pcktLoadState(&pckt, data, own) && (!togetherRunning() || togetherLoad((const uint8_t*) data + own, size - own));
 }
 
 void retro_cheat_reset(void) {

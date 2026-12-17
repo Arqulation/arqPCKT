@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  * Ported from ares (ISC); see LICENSES/ISC-ares.txt. */
 #include "ws/ws.h"
+#include "link.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -537,17 +538,52 @@ static void systemWriteIO(uint8_t port, uint8_t data) {
 	}
 }
 
-// The serial port (ares's stub: what's sent goes nowhere and nothing arrives)
+// The serial port (the UART on the accessory port, the WSdev wiki's UART page): 8N1 at 9600 or 38400
+// baud, a bit each 320 or 80 clocks, one byte to send and one received at a time. Not ares's, which is a
+// stub: a byte takes 10 bits (start, 8 data, stop), not 9, and with a cable (src/link.h) it reaches the
+// other console when its stop bit ends. A byte that comes in while the last is unread sets the overrun
+// and is lost (which one a real console keeps is unknown, docs/OPEN.md). Nothing plugged in, nothing
+// comes in and what's sent goes nowhere.
+
+static void serialReceive(void) {
+	bool const listening = ws.m.serial.enable;
+	struct PcktLinkEvent e;
+	while (pcktLink->receive(pcktLink->context, ws.m.serial.tick, listening, &e)) {
+		if (!listening || e.arrive < ws.m.serial.enabledAt || e.kind != PCKT_LINK_BYTE || e.speed != ws.m.serial.baudRate) {
+			continue; // the port off, or the other at the other speed: nothing whole comes in
+		}
+		if (ws.m.serial.rxFull) {
+			ws.m.serial.rxOverrun = 1;
+		} else {
+			ws.m.serial.dataRx = e.value;
+			ws.m.serial.rxFull = 1;
+		}
+	}
+}
 
 static void serialRun(void) {
+	ws.m.serial.tick++;
 	if (ws.m.serial.started) {
+		if (pcktLink) {
+			pcktLink->progress(pcktLink->context, ws.m.serial.tick);
+			serialReceive();
+		}
 		wsIrqLevel(WS_IRQ_SERIAL_SEND, ws.m.serial.enable && !ws.m.serial.txFull);
 		wsIrqLevel(WS_IRQ_SERIAL_RECEIVE, ws.m.serial.enable && ws.m.serial.rxFull);
 		if (ws.m.serial.enable && !(!ws.m.serial.baudRate && ++ws.m.serial.baudClock < 4)) {
 			ws.m.serial.baudClock = 0;
-			if (ws.m.serial.txFull && ++ws.m.serial.txBitClock == 9) {
-				ws.m.serial.txBitClock = 0;
-				ws.m.serial.txFull = 0;
+			if (ws.m.serial.txFull) {
+				if (ws.m.serial.txBitClock == 0 && pcktLink) {
+					// The start bit: the byte is on its way, whole at the other end 10 bits on
+					uint64_t const bit = ws.m.serial.baudRate ? 1 : 4;
+					struct PcktLinkEvent const e = { ws.m.serial.tick + 10 * bit, PCKT_LINK_BYTE, ws.m.serial.dataTx,
+						ws.m.serial.baudRate };
+					pcktLink->send(pcktLink->context, ws.m.serial.tick, &e);
+				}
+				if (++ws.m.serial.txBitClock == 10) {
+					ws.m.serial.txBitClock = 0;
+					ws.m.serial.txFull = 0;
+				}
 			}
 		}
 	}
@@ -579,6 +615,9 @@ static void serialWriteIO(uint8_t port, uint8_t data) {
 			ws.m.serial.rxOverrun = 0;
 		}
 		ws.m.serial.baudRate = data >> 6 & 1;
+		if (!ws.m.serial.enable && data >> 7) {
+			ws.m.serial.enabledAt = ws.m.serial.tick;
+		}
 		ws.m.serial.enable = data >> 7;
 	}
 }

@@ -656,6 +656,137 @@ void ngpWatchdogStep(uint32_t clocks) {
 	ngpInterruptTrigger(NGP_INTWD);
 }
 
+// ---- Not ares's (a stub there): SIO0 as the link port's UART, with a cable plugged in (src/link.h).
+// The BIOS's link calls set it as an 8-bit UART on the baud rate generator, 19200 baud (BR0CR 05h: the
+// generator's input fc/4, divided by 5, 16 clocks a bit), with CTS0 handshaking: the transmitter starts a
+// byte only while CTS0 is low, and the other console's RTS (0xB2 bit 0, 1 to halt) is crossed to it.
+// A byte reaches the other console at the middle of its stop bit (where the TMP95C061 data book has the
+// receiver take it); INTTX0 comes as its last bit starts. The receiver has a buffer and its shift
+// register: a byte that comes with both full is lost, with the overrun flag (docs/OPEN.md). With
+// nothing plugged in it stays as ares has it: what's written goes nowhere and nothing comes in.
+//
+// The cable is looked at every SIO_PERIOD clocks, at fixed ticks, for all that arrives before the next
+// look, which then comes in at the tick it arrives; so the same thing happens at the same tick whatever
+// the CPU runs in (recompiler or interpreter) and however the clocks are counted out.
+enum { SIO_PERIOD = 512 };
+
+static uint32_t sioBitClocks(void) {
+	static const uint32_t inputs[4] = { 4, 16, 64, 256 }; // fc/4, /16, /64, /256
+	uint32_t const divisor = M.sc0.baudRateDividend ? M.sc0.baudRateDividend : 16;
+	return inputs[M.sc0.baudRateDivider & 3] * divisor * 16;
+}
+
+static uint32_t sioFrameBits(void) {
+	// start, 7, 8 or 9 data bits, parity (8-bit only), stop
+	return M.sc0.mode == 1 ? 9 : M.sc0.mode == 3 ? 11 : M.sc0.parityAddition ? 11 : 10;
+}
+
+// A setting the other end must share for a byte to come in whole
+static uint8_t sioSpeed(void) {
+	return (uint8_t) (M.sc0.mode << 6 | (M.sc0.baudRateDivider & 3) << 4 | M.sc0.baudRateDividend);
+}
+
+static void sioStart(uint64_t now) {
+	M.sio.txWaiting = 1;
+	if (M.sio.txBusy || (M.sc0.handshake && M.sio.cts)) {
+		return; // after this byte, or once CTS0 falls
+	}
+	M.sio.txWaiting = 0;
+	M.sio.txBusy = 1;
+	uint64_t const bit = sioBitClocks(), bits = sioFrameBits();
+	M.sio.txInterruptAt = now + (bits - 1) * bit;
+	M.sio.txEnd = now + bits * bit;
+	uint64_t arrive = now + bits * bit - bit / 2;
+	uint64_t const soonest = now + pcktLink->lookahead(pcktLink->context);
+	struct PcktLinkEvent const e = { arrive > soonest ? arrive : soonest, PCKT_LINK_BYTE, M.sc0.buffer, sioSpeed() };
+	pcktLink->send(pcktLink->context, now, &e);
+}
+
+static void sioArrive(const struct PcktLinkEvent* e, uint64_t now) {
+	if (e->kind == PCKT_LINK_LINE) {
+		M.sio.cts = e->value;
+		if (!M.sio.cts && M.sio.txWaiting) {
+			sioStart(now);
+		}
+		return;
+	}
+	if (!M.sc0.receiving || e->speed != sioSpeed()) {
+		return; // not listening, or at another rate: nothing whole comes in
+	}
+	if (!M.sio.rxFull) {
+		M.sio.rxBuffer = e->value;
+		M.sio.rxFull = 1;
+		ngpInterruptTrigger(NGP_INTRX0);
+	} else if (!M.sio.rxPending) {
+		M.sio.rxNext = e->value;
+		M.sio.rxPending = 1;
+	} else {
+		M.sc0.overrunError = 1;
+	}
+}
+
+static uint8_t sioReadBuffer(void) {
+	uint8_t const data = M.sio.rxBuffer;
+	M.sio.rxFull = 0;
+	if (M.sio.rxPending) {
+		M.sio.rxPending = 0;
+		M.sio.rxBuffer = M.sio.rxNext;
+		M.sio.rxFull = 1;
+		ngpInterruptTrigger(NGP_INTRX0);
+	}
+	return data;
+}
+
+static void sioDue(uint64_t now) {
+	if (M.sio.txBusy && M.sio.txInterruptAt && now >= M.sio.txInterruptAt) {
+		M.sio.txInterruptAt = 0;
+		ngpInterruptTrigger(NGP_INTTX0);
+	}
+	if (M.sio.txBusy && now >= M.sio.txEnd) {
+		M.sio.txBusy = 0;
+		if (M.sio.txWaiting) {
+			sioStart(now);
+		}
+	}
+	unsigned taken = 0;
+	while (taken < M.sio.queued && M.sio.queue[taken].arrive <= now) {
+		sioArrive(&M.sio.queue[taken++], now);
+	}
+	if (taken) {
+		M.sio.queued = (uint8_t) (M.sio.queued - taken);
+		memmove(M.sio.queue, M.sio.queue + taken, M.sio.queued * sizeof *M.sio.queue);
+	}
+}
+
+static void sioStep(uint32_t clocks) {
+	uint64_t const now = M.sio.tick += clocks;
+	pcktLink->progress(pcktLink->context, now);
+	sioDue(now);
+	if (now >= M.sio.checkAt) {
+		M.sio.checkAt = (now / SIO_PERIOD + 1) * SIO_PERIOD;
+		struct PcktLinkEvent e;
+		while (pcktLink->receive(pcktLink->context, M.sio.checkAt, true, &e)) {
+			if (M.sio.queued < sizeof M.sio.queue / sizeof *M.sio.queue) {
+				M.sio.queue[M.sio.queued++] = e;
+			}
+		}
+		sioDue(now);
+	}
+}
+
+// The next tick anything happens on the link
+static uint64_t sioNext(void) {
+	uint64_t next = M.sio.checkAt;
+	if (M.sio.txBusy) {
+		if (M.sio.txInterruptAt && M.sio.txInterruptAt < next) next = M.sio.txInterruptAt;
+		if (M.sio.txEnd < next) next = M.sio.txEnd;
+	}
+	if (M.sio.queued && M.sio.queue[0].arrive < next) {
+		next = M.sio.queue[0].arrive;
+	}
+	return next;
+}
+
 // ---- not ares's: counting the CPU chip's clocks a run at a time, and how far spin skipping may go
 
 void ngpPeripheralsFlush(void) {
@@ -666,6 +797,9 @@ void ngpPeripheralsFlush(void) {
 		ngpAdcStep(clocks);
 		ngpRtcStep(clocks);
 		ngpWatchdogStep(clocks);
+		if (pcktLink) {
+			sioStep(clocks);
+		}
 	}
 	ngp.pendingBound = ngpClocksToEvent();
 }
@@ -730,6 +864,10 @@ uint32_t ngpClocksToEvent(void) {
 			uint32_t const a = ticks16(M.t5.counter, M.t5.compareA), b = ticks16(M.t5.counter, M.t5.compareB);
 			least(&bound, toTicks(periods02[M.t5.mode & 3], a < b ? a : b));
 		}
+	}
+	if (pcktLink) {
+		uint64_t const at = sioNext();
+		least(&bound, at > M.sio.tick ? at - M.sio.tick : 1);
 	}
 	return bound < 0xffffffffu ? (uint32_t) bound : 0xffffffffu;
 }
@@ -891,7 +1029,7 @@ static uint8_t readIO(uint8_t address) {
 			M.pg0.writeMode << 3 | M.pg1.triggerInputEnable << 4 | M.pg1.excitationMode << 5 |
 			M.pg1.rotatingDirection << 6 | M.pg1.writeMode << 7);
 		break;
-	case 0x50: data = M.sc0.buffer; break; // SC0BUF
+	case 0x50: data = pcktLink ? sioReadBuffer() : M.sc0.buffer; break; // SC0BUF
 	case 0x51: data = serialControl(&M.sc0); break; // SC0CR
 	case 0x52: data = serialMode(&M.sc0); break; // SC0MOD
 	case 0x53: data = (uint8_t) (M.sc0.baudRateDividend | M.sc0.baudRateDivider << 4); break; // BR0CR
@@ -1216,7 +1354,12 @@ static void writeIO(uint8_t address, uint8_t data) {
 		M.pg1.rotatingDirection = (uint8_t) BIT(data, 6);
 		M.pg1.writeMode = (uint8_t) BIT(data, 7);
 		break;
-	case 0x50: M.sc0.buffer = data; break; // SC0BUF
+	case 0x50: // SC0BUF
+		M.sc0.buffer = data;
+		if (pcktLink) {
+			sioStart(M.sio.tick);
+		}
+		break;
 	case 0x51: // SC0CR
 		M.sc0.inputClock = (uint8_t) BIT(data, 0);
 		M.sc0.clockEdge = (uint8_t) BIT(data, 1);
@@ -1353,7 +1496,14 @@ static void writeIO(uint8_t address, uint8_t data) {
 	case 0xa1: ngpPsgCatchUp(M.clock[NGP_CPU]); ngpPsgWriteLeft(data); break;
 	case 0xa2: ngpPsgCatchUp(M.clock[NGP_CPU]); M.psg.dacRight = data; break;
 	case 0xa3: ngpPsgCatchUp(M.clock[NGP_CPU]); M.psg.dacLeft = data; break;
-	case 0xb2: M.rtsDisable = data & 1; break;
+	case 0xb2: // RTS, to the other console's CTS0
+		if (pcktLink && (data & 1) != M.rtsDisable) {
+			uint64_t const now = M.sio.tick;
+			struct PcktLinkEvent const e = { now + pcktLink->lookahead(pcktLink->context), PCKT_LINK_LINE, (uint8_t) (data & 1), 0 };
+			pcktLink->send(pcktLink->context, now, &e);
+		}
+		M.rtsDisable = data & 1;
+		break;
 	case 0xb3: ngpInterruptSetEnable(NGP_NMI, BIT(data, 2)); break;
 	case 0xb4: case 0xb5: case 0xb6: case 0xb7: M.unknown[address - 0xb4] = data; break;
 	case 0xb8: // the T6W28 or the DACs
@@ -1420,6 +1570,7 @@ void ngpIoPower(void) {
 	memset(&M.pg1, 0, sizeof M.pg1);
 	memset(&M.sc0, 0, sizeof M.sc0);
 	memset(&M.sc1, 0, sizeof M.sc1);
+	memset(&M.sio, 0, sizeof M.sio);
 	memset(&M.adc, 0, sizeof M.adc);
 #ifdef NGP_ARES
 	memset(&M.rtc, 0, sizeof M.rtc);

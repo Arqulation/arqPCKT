@@ -69,11 +69,12 @@ target_link_libraries(pcktrun arq_pckt ZLIB::ZLIB m)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)
-add_library(arq_pckt_libretro SHARED libretro/libretro.c)
+add_library(arq_pckt_libretro SHARED libretro/libretro.c libretro/link.c)
 if(ANDROID)
 	set_target_properties(arq_pckt_libretro PROPERTIES OUTPUT_NAME arq_pckt_libretro_android)
 endif()
-target_link_libraries(arq_pckt_libretro arq_pckt arqulators-libretro arqulators-archive ZLIB::ZLIB m)
+find_package(Threads REQUIRED)
+target_link_libraries(arq_pckt_libretro arq_pckt arqulators-libretro arqulators-archive ZLIB::ZLIB m Threads::Threads ${CMAKE_DL_LIBS})
 set_target_properties(arq_pckt_libretro PROPERTIES PREFIX "")
 target_link_options(arq_pckt_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
 

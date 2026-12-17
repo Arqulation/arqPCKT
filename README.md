@@ -47,7 +47,24 @@ Save states and run-ahead work on every system.
 - **Video**: LCD Ghosting (each frame blended into the last, as the slow screens did; on by default) and
   the Black-and-White Palette.
 - **Input**: Rumble (the Pokémon Mini's).
+- **Link**: Link Mode and Screen Layout (see Playing together).
 - **Media and Saves**: the Pokémon Mini's EEPROM, per game or shared.
+
+## Playing together
+
+The WonderSwans' and Neo Geo Pockets' link cable joins two consoles for games two play (Link > Link
+Mode, then Restart):
+
+- **Together**: both consoles run on each device, side by side or as Screen Layout has them, player 2's
+  controller on the second. Two can play on one device, or over RetroArch's netplay, which keeps both
+  consoles in step on both devices (run-ahead and save states work too). Player 2's saves are in
+  `arqPCKT Together` in the save folder.
+- **Separate**: each device runs its own console in RetroArch's netplay (host one, join from the
+  other), and the cable runs through the netplay connection. Each player keeps their own saves.
+
+Together needs the libretro core on Linux, Android or macOS; the standalone app and Windows builds
+don't have it yet. The Pocket Challenge V2 has no link port, and the Pokémon Mini's infrared, the Game
+Master and the Game.com have no link yet.
 
 ## Controls
 

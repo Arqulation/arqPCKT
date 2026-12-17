@@ -180,6 +180,14 @@ bool pcktConsoleLoad(struct Pckt* p, const uint8_t* data, size_t size, int64_t n
 // The console as one whose battery ran out, started again
 void pcktConsoleClear(struct Pckt* p);
 
+// The link port (src/link.h): what it's plugged into, NULL for nothing, for every console run from now on
+// (a Pocket Challenge V2 has none). pcktHasLink: whether the system's port is modelled.
+struct PcktLink;
+void pcktSetLink(const struct PcktLink* link);
+bool pcktHasLink(enum PcktSystem system);
+// The least time, in the system's link ticks, from a console sending to the other having it
+uint64_t pcktLinkLookahead(enum PcktSystem system);
+
 size_t pcktStateSize(const struct Pckt* p);
 // False when the machine can't be held in a state (a Neo Geo Pocket game that wrote more of its flash
 // than a state has room for)

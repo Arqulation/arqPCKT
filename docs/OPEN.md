@@ -554,3 +554,29 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
     The third generator (noise) isn't modelled, as in MAME.
 95. **The touch screen** is a 13 by 10 grid of 16-pixel cells, as MAME's layout lays it out.
 96. **The second cartridge slot** is always empty.
+
+## The link cable (`libretro/link.c`, `src/link.h`)
+
+97. **The WonderSwan's UART** follows the WSdev wiki: 8N1 at 9600 or 38400 baud, so a byte takes 10 bits
+    (ares's stub counts 9, which changes when a game with nothing plugged in sees its byte sent). A byte
+    reaches the other console as its stop bit ends; one arriving while the last is unread sets the
+    overrun and is lost. Which byte a real console keeps on an overrun, and exactly when its flags change
+    within a bit, are unmeasured. Nothing is known of the mono, Color and SwanCrystal differing.
+98. **The Neo Geo Pocket's SIO0** is modelled only with a cable plugged in (ares's stub otherwise), as the
+    BIOS's link calls set it: an 8-bit UART on the baud rate generator, whose input is taken as fc/4,
+    fc/16, fc/64 or fc/256 of the CPU's 6.144 MHz (which gives the BIOS's BR0CR 05h 19200 baud), CTS0
+    handshaking, and RTS on 0xB2 bit 0 crossed to the other's CTS0. A byte arrives at the middle of its
+    stop bit, INTTX0 comes as its last bit starts (the TMP95C061 data book), and the receiver holds one
+    byte more in its shift register before an overrun. Only that mode is modelled: the I/O interface
+    mode, the 7- and 9-bit UARTs' wake-up, parity errors and the clock gear's effect on the baud rate
+    aren't. A handshake line change takes 1,024 clocks to reach the other console, where the cable has
+    none.
+99. **Together's timing**: what one console sends reaches the other at the tick its last bit is in, the
+    same every time; a Neo Geo Pocket takes it at that tick, looking at the cable every 512 clocks for what
+    comes before its next look. A byte sent in the first moments of a frame that should reach a console
+    still finishing the last frame comes at that console's next look instead (rare, and the same every
+    time).
+100. **Separate's timing**: a byte comes in when RetroArch's netplay delivers it, a frame or more after a
+    real cable would, so games that time the cable tightly may give up; there's no exact mode like
+    arqGBA's yet.
+

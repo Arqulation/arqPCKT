@@ -48,4 +48,8 @@
    runs**: the SM8500 core and the SM8521's banks, LCD, DMA, timers, clock and sound (from MAME's
    behaviour; no SM8521 datasheet has been found), the keys and the touch screen. The kernel's menu
    starts every game in MAME's list, with picture and sound; run-ahead and states repeat.
-8. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.
+8. The link cable, for games two play, as arqGBA's Link Mode: Together (both consoles on each device, for
+   one device or RetroArch's netplay, exact) and Separate (one console each, through netplay's packets).
+   **Done for the WonderSwans and Neo Geo Pockets**; not yet the Pokémon Mini's infrared or the Game.com's
+   cable.
+9. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.

@@ -180,6 +180,8 @@ struct WsMachine {
 	struct {
 		uint8_t dataTx, dataRx, baudRate, enable, rxOverrun, txFull, rxFull, baudClock, txBitClock;
 		uint8_t rxBitClock, started;
+		uint64_t tick;      // the port's 80-clock ticks since power on: the link's time (src/link.h)
+		uint64_t enabledAt; // the tick it was last turned on: what arrived before is lost
 	} serial;
 	struct WsEeprom eeprom;     // the console's own
 	struct WsEeprom cartEeprom; // the cartridge's, if it has one

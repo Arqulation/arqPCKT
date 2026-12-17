@@ -6,6 +6,7 @@
 #ifndef PCKT_NGP_H
 #define PCKT_NGP_H
 
+#include "link.h"
 #include "tlcs900.h"
 #include "z80.h"
 
@@ -166,6 +167,14 @@ struct NgpMachine {
 	struct NgpTimer16 t4, t5;
 	struct NgpPatternGenerator pg0, pg1;
 	struct NgpSerial sc0, sc1;
+	// Not ares's: SIO0 on the link port, with a cable plugged in (ngpio.c)
+	struct {
+		uint64_t tick;    // the CPU chip's clocks since power on, as the peripherals count them
+		uint64_t checkAt; // when the cable is next looked at
+		uint64_t txInterruptAt, txEnd;
+		uint8_t txBusy, txWaiting, rxBuffer, rxFull, rxPending, rxNext, cts, queued;
+		struct PcktLinkEvent queue[8]; // what's coming, by when it arrives
+	} sio;
 	struct {
 		uint32_t counter;
 		uint8_t channel, speed, scan, repeat, busy, end;

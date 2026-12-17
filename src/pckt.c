@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pckt.h"
+#include "link.h"
 #include "gamecom/gc.h"
 #include "gmaster/gm.h"
 #include "ngp/jit.h"
@@ -253,6 +254,21 @@ void pcktReset(struct Pckt* p) {
 	if (isGamecom(p->system)) {
 		gcPower();
 	}
+}
+
+const struct PcktLink* pcktLink;
+
+void pcktSetLink(const struct PcktLink* link) {
+	pcktLink = link;
+}
+
+bool pcktHasLink(enum PcktSystem system) {
+	return (isWonderSwan(system) && system != PCKT_POCKET_CHALLENGE_V2) || isNeoGeoPocket(system);
+}
+
+uint64_t pcktLinkLookahead(enum PcktSystem system) {
+	// a byte at 38400 baud in 80-clock ticks; two lines of a Neo Geo Pocket's clocks, past the cable's look
+	return isWonderSwan(system) ? 10 : isNeoGeoPocket(system) ? 1024 : 0;
 }
 
 void pcktSetTime(struct Pckt* p, int64_t now) {
@@ -537,7 +553,7 @@ void pcktConsoleClear(struct Pckt* p) {
 
 // A state: "PCKT", its version, the system, the frame count and the sound's carry, the last frame drawn
 // (lastFrame), then the machine's
-enum { STATE_VERSION = 5, STATE_HEADER = 4 + 4 + 4 + 8 + 8,
+enum { STATE_VERSION = 6, STATE_HEADER = 4 + 4 + 4 + 8 + 8,
 	STATE_SIZE = STATE_HEADER + PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT * 4 };
 
 size_t pcktStateSize(const struct Pckt* p) {
