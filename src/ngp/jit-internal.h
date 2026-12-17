@@ -31,7 +31,7 @@ enum {
 	COLD_SIZE = 4 << 20,
 	BLOCK_HASH_SIZE = 1 << 16,
 	// Times the run loop meets a key before compiling a block there
-	COMPILE_AFTER = 2,
+	COMPILE_AFTER = 1,
 };
 
 enum ExitReason {
@@ -76,8 +76,22 @@ struct LookupEntry {
 
 // The probe: the CPU's registers, which it runs one instruction on, the region its code is in (and
 // whether a fetch left it), what the bus did and the clocks counted.
+// One of an instruction's clock steps, as the interpreter makes them (cpuStep's): one with the bus's
+// last address as it was, a fetch's access (MAR its address), or a data access (MAR its address, its
+// accesses as many as its size and address take; the address PROBE_AT's offset from a register's, else
+// a constant)
+enum { PIECE_STEP, PIECE_FETCH, PIECE_DATA };
+#define MAX_PIECES 24
+struct Piece {
+	uint16_t clocks;
+	uint8_t kind, size;
+	uint32_t address;
+};
+
 struct NgpProbe {
 	struct Tlcs900 cpu;
+	struct Piece pieces[MAX_PIECES];
+	unsigned pieceCount; // (past MAX_PIECES: too many to make one by one)
 	unsigned region;
 	unsigned clocks;
 	// Fetches, and the console's RAM read or written (data, sized accesses: words and longs)
@@ -90,8 +104,10 @@ struct NgpProbe {
 	// What a data read gives (a return's target: the code's own address, so the fetches after it stay in
 	// the code's region), and the clocks, pic and queue as the last data access left them
 	uint32_t dataValue;
+	// A constant operand outside the console's RAM, taken for data
+	uint32_t slowFrom, slowSize;
 	struct {
-		unsigned clocks;
+		unsigned clocks, pieces;
 		uint8_t pic, piq[4];
 	} dataEnd;
 };
@@ -102,6 +118,16 @@ bool ngpCpuBoundary(void);
 void ngpCpuExact(void);
 void ngpCpuCommit(unsigned clocks);
 void ngpCpuFinishJump(void);
+bool ngpCpuWouldInterrupt(void);
+void ngpCpuReti(uint32_t sr);
+void ngpCpuDataSteps(unsigned size, uint32_t address);
+uint32_t ngpCpuBusRead(unsigned size, uint32_t address);
+void ngpCpuBusWrite(unsigned size, uint32_t address, uint32_t data);
+// For compiled code making an instruction's clock steps one by one (jit.c)
+unsigned ngpJitResume(unsigned before);
+void ngpJitSettle(unsigned before);
+void ngpJitPiece(unsigned clocks);
+void ngpJitPieceAt(unsigned clocks, uint32_t mar);
 uint32_t ngpCpuBudget(void);
 unsigned ngpCodeRegion(uint32_t address);
 unsigned ngpCodeWidth(uint32_t address);
@@ -144,6 +170,9 @@ struct Step {
 	// The boundary before it, for a guard that leaves to the interpreter there
 	struct Boundary at;
 	bool taken, falls;
+	// Its clock steps each way, for the copy that makes them one by one where an event falls in it
+	struct Piece pieces[2][MAX_PIECES];
+	uint8_t pieceCount[2];
 };
 
 struct Block;
@@ -181,7 +210,8 @@ struct JitShared {
 	struct Link* exitLink;
 	// The clocks the block whose check stopped it needs
 	uint32_t need;
-	uint32_t pad;
+	// The clocks the run loop let the block count (cycles started at minus this)
+	uint32_t budget;
 };
 
 struct Jit {
@@ -208,7 +238,7 @@ struct Jit {
 	uint32_t need;
 	bool flushRequested;
 	// Counts for ARQ_PCKT_JIT_STATS
-	uint64_t entries, exits[EXIT_REASONS], compiles, failed, interpreted, flushes, blocks;
+	uint64_t entries, resumes, exits[EXIT_REASONS], compiles, failed, interpreted, flushes, blocks;
 	uint64_t flashFlushes, busFlushes[NGP_BUSES], interpretedElsewhere;
 };
 

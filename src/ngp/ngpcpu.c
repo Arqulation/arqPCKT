@@ -615,9 +615,51 @@ void ngpCpuExact(void) {
 	tlcsInstruction();
 }
 
+// Whether the next boundary takes an interrupt (interruptsFire's test, with nothing done)
+bool ngpCpuWouldInterrupt(void) {
+	unsigned const priority = M.pendingPriority & 7;
+	return priority && priority >= M.cpu.iff;
+}
+
 // The prefetch after a return compiled code made, as the interpreter makes it
 void ngpCpuFinishJump(void) {
 	tlcsPrefetch_(2);
+}
+
+// A data access's clock steps as busRead and busWrite make them, with no access (compiled code made it)
+void ngpCpuDataSteps(unsigned size, uint32_t address) {
+	address &= 0xffffff;
+	unsigned const region = busRegion(address);
+	lastAddress = 0xffffffff;
+	M.cpu.mar = address;
+	unsigned accesses;
+	if (M.bus[region].width == BYTE) {
+		accesses = size;
+	} else if (size == 1) {
+		accesses = 1;
+	} else if (!(address & 1)) {
+		accesses = size / 2;
+	} else {
+		accesses = size == 2 ? 2 : 3;
+	}
+	while (accesses--) {
+		busWait(region);
+	}
+}
+
+// An access through the bus, for compiled code (one outside the console's RAM)
+uint32_t ngpCpuBusRead(unsigned size, uint32_t address) {
+	return busRead(size, address) & (size == 4 ? 0xffffffffu : (1u << 8 * size) - 1);
+}
+
+void ngpCpuBusWrite(unsigned size, uint32_t address, uint32_t data) {
+	busWrite(size, address, data & (size == 4 ? 0xffffffffu : (1u << 8 * size) - 1));
+}
+
+// RETI's SR and INTNEST, for compiled code (its pops are the code's)
+void ngpCpuReti(uint32_t sr) {
+	tlcsSetSr_(sr);
+	tlcsStoreC_(2, TLCS_INTNEST, tlcsLoadC_(2, TLCS_INTNEST) - 1);
 }
 
 // Clocks compiled code counted, all at once: it ran only where none of its steps would have flushed the

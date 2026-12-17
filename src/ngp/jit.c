@@ -146,13 +146,16 @@ static bool probeWay(const struct NgpProbe* fromA, const struct NgpProbe* fromB,
 	struct NgpProbe* a, struct NgpProbe* b) {
 	// A branch out of the code's region (into the console's RAM, say, which the probe takes for data) is
 	// the interpreter's
-	if (way == 1 && in->kind != K_RET && ngpCodeRegion(in->target) != fromA->region) {
+	bool const returns = in->kind == K_RET || in->kind == K_RETC || in->kind == K_RETI;
+	if (way == 1 && !returns && ngpCodeRegion(in->target) != fromA->region) {
 		return false;
 	}
 	*a = *fromA;
 	*b = *fromB;
-	a->dataValue = b->dataValue = in->kind == K_RET ? in->target : 0;
-	if (in->kind == K_JR) {
+	a->dataValue = b->dataValue = returns ? in->target : 0;
+	a->slowFrom = b->slowFrom = in->memSlow ? in->memDisp & 0xffffff : 0;
+	a->slowSize = b->slowSize = in->memSlow ? in->memSize : 0;
+	if (in->kind == K_JR || in->kind == K_JPC || in->kind == K_CALLC || in->kind == K_RETC) {
 		forceCondition(&a->cpu, in->cond, way == 1);
 		forceCondition(&b->cpu, in->cond, way == 1);
 	} else if (in->kind == K_DJNZ) {
@@ -162,9 +165,13 @@ static bool probeWay(const struct NgpProbe* fromA, const struct NgpProbe* fromB,
 	// A memory operand's register points it at the console's RAM, at an even address (an odd one costs
 	// what the compiled code adds as it runs)
 	if (in->mem != MEM_NONE && in->mem != MEM_ABS) {
-		uint32_t const value = in->mem == MEM_REGD ? 0x5000 - in->memDisp : in->mem == MEM_PRE ? 0x5000u + in->memStep : 0x5000;
+		uint32_t const value = in->mem == MEM_REGD ? PROBE_AT - in->memDisp : in->mem == MEM_PRE ? PROBE_AT + in->memStep : PROBE_AT;
 		setRegister(&a->cpu, in->memReg, 4, value);
 		setRegister(&b->cpu, in->memReg, 4, value);
+	}
+	if (in->kind == K_MPUSH) {
+		setRegister(&a->cpu, 0xfc, 4, PROBE_AT + in->size);
+		setRegister(&b->cpu, 0xfc, 4, PROBE_AT + in->size);
 	}
 	ngpJitProbe(a);
 	ngpJitProbe(b);
@@ -257,8 +264,9 @@ static struct Block* compileBlock(struct Jit* jit, uint64_t key) {
 				break;
 			}
 			const struct Inst* in = &step->in;
-			bool const branches = in->kind == K_JP || in->kind == K_CALL || in->kind == K_RET || in->kind == K_DJNZ ||
-				(in->kind == K_JR && in->cond != 0);
+			bool const returns = in->kind == K_RET || in->kind == K_RETC || in->kind == K_RETI;
+			bool const branches = in->kind == K_JP || in->kind == K_CALL || returns || in->kind == K_DJNZ || in->kind == K_JPC ||
+				in->kind == K_CALLC || (in->kind == K_JR && in->cond != 0);
 			step->falls = !instEnds(in);
 			step->taken = branches;
 			struct NgpProbe ways[2][2];
@@ -272,19 +280,32 @@ static struct Block* compileBlock(struct Jit* jit, uint64_t key) {
 				if (ok) {
 					boundaryOf(&step->after[way], &at, &ways[way][0], &ways[way][1], in);
 					step->clocks[way] = ways[way][0].clocks;
-					if (in->kind == K_RET) {
+					unsigned const pieces = ways[way][0].pieceCount;
+					step->pieceCount[way] = (uint8_t) (pieces <= MAX_PIECES ? pieces : 0xff);
+					memcpy(step->pieces[way], ways[way][0].pieces, sizeof(step->pieces[way]));
+					if (returns && way == 1) {
 						// A return: the state as its jump left it, before the prefetch at its target (the run
 						// loop's), with its clocks then (the jump counted what pic held), PC from the stack
 						returnBoundary(&step->after[way], &at, &ways[way][0], &ways[way][1]);
 						step->clocks[way] = ways[way][0].dataEnd.clocks + ways[way][0].dataEnd.pic;
+						// (its steps to the jump's: the prefetch at the target is the run loop's)
+						if (step->pieceCount[way] != 0xff) {
+							step->pieceCount[way] = (uint8_t) (ways[way][0].dataEnd.pieces + (ways[way][0].dataEnd.pic != 0));
+						}
 					}
 					most = step->clocks[way] > most ? step->clocks[way] : most;
 				}
 			}
-			if (ok && in->mem != MEM_NONE && in->mem != MEM_ABS && in->kind != K_LDA) {
-				step->extra = wait * ways[step->falls ? 0 : 1][0].sized;
+			if (ok && in->kind != K_LDA) {
+				unsigned sized = 0;
+				for (int way = 0; way < 2; ++way) {
+					if ((way == 0 && step->falls) || (way == 1 && step->taken)) {
+						sized = ways[way][0].sized > sized ? ways[way][0].sized : sized;
+					}
+				}
+				step->extra = wait * sized;
 			}
-			step->slack = in->kind == K_RET ? RETURN_SLACK : 0;
+			step->slack = returns ? RETURN_SLACK : 0;
 			if (!ok || clocks + extra + most + step->extra + step->slack > MAX_BLOCK_CLOCKS) {
 				// A block too long in clocks goes on in the next (an instruction the probe couldn't follow is
 				// the interpreter's)
@@ -366,58 +387,134 @@ static void linkExit(struct Link* link, struct Block* target) {
 
 // The check: a block's run against the interpreter's from the same state.
 
-static struct NgpMachine checkBefore, checkAfter;
-static uint64_t checkClocks[2];
-static uint32_t checkPending[2];
-static uint64_t checkChanges[2];
+// Check mode: the whole console saved before a block, then put back and run by the interpreter to where
+// the block left it, and the two compared (but the Z80's jump buffer, which only its runs use)
+static struct Ngp checkBefore, checkAfter;
+static uint8_t aheadBefore[65536], aheadAfter[65536];
+
+void* ngpApuAheadState(size_t* size);
 
 static void checkStart(void) {
-	checkBefore = M;
-	checkClocks[0] = ngp.cpuClocks;
-	checkPending[0] = ngp.pending;
-	checkChanges[0] = ngp.changes;
+	size_t size;
+	void* ahead = ngpApuAheadState(&size);
+	checkBefore = ngp;
+	memcpy(aheadBefore, ahead, size);
 }
 
 static void checkAgainst(uint64_t key) {
-	checkAfter = M;
-	checkClocks[1] = ngp.cpuClocks;
-	checkPending[1] = ngp.pending;
-	checkChanges[1] = ngp.changes;
-	ngp.changes = checkChanges[0];
-	struct Tlcs900 const* want = &checkAfter.cpu;
-	M = checkBefore;
-	ngp.cpuClocks = checkClocks[0];
-	ngp.pending = checkPending[0];
+	size_t size;
+	void* ahead = ngpApuAheadState(&size);
+	checkAfter = ngp;
+	memcpy(aheadAfter, ahead, size);
+	ngp = checkBefore;
+	memcpy(ahead, aheadBefore, size);
+	struct Tlcs900 const* want = &checkAfter.m.cpu;
 	int n = 0;
 	while (n < 4 * MAX_BLOCK_INSTS && (M.cpu.pc != want->pc || M.cpu.piqHead != want->piqHead || M.cpu.piqSize != want->piqSize ||
-		M.cpu.pic != want->pic || ngp.cpuClocks < checkClocks[1])) {
+		M.cpu.pic != want->pic || ngp.cpuClocks < checkAfter.cpuClocks)) {
 		ngpCpuExact();
 		++n;
 	}
-	bool same = !memcmp(&M, &checkAfter, sizeof(M)) && ngp.cpuClocks == checkClocks[1] && ngp.pending == checkPending[1] && ngp.changes == checkChanges[1];
+	memset(&checkAfter.apuYield, 0, sizeof(checkAfter.apuYield));
+	NgpJumpBuffer yield;
+	memcpy(&yield, &ngp.apuYield, sizeof(yield));
+	memset(&ngp.apuYield, 0, sizeof(ngp.apuYield));
+	bool const same = !memcmp(&ngp, &checkAfter, sizeof(ngp)) && !memcmp(ahead, aheadAfter, size);
+	memcpy(&ngp.apuYield, &yield, sizeof(yield));
 	if (!same) {
 		fprintf(stderr, "pckt jit: block %06x (key %012llx) differs after %d instructions:", keyPc(key), (unsigned long long) key, n);
-		const uint8_t* x = (const uint8_t*) &M;
+		const uint8_t* x = (const uint8_t*) &ngp;
 		const uint8_t* y = (const uint8_t*) &checkAfter;
 		int shown = 0;
-		for (size_t i = 0; i < sizeof(M) && shown < 40; ++i) {
-			if (x[i] != y[i]) {
+		for (size_t i = 0; i < sizeof(ngp) && shown < 40; ++i) {
+			if (x[i] != y[i] && (i < offsetof(struct Ngp, apuYield) || i >= offsetof(struct Ngp, apuYield) + sizeof(ngp.apuYield))) {
 				fprintf(stderr, " %zu:%02x/%02x", i, x[i], y[i]);
 				++shown;
 			}
 		}
-		fprintf(stderr, " clocks %llu/%llu\n", (unsigned long long) ngp.cpuClocks, (unsigned long long) checkClocks[1]);
+		fprintf(stderr, "%s clocks %llu/%llu\n", memcmp(ahead, aheadAfter, size) ? " (run-ahead)" : "",
+			(unsigned long long) ngp.cpuClocks, (unsigned long long) checkAfter.cpuClocks);
 	}
 }
 
 // The run loop
 
-static uint64_t opCounts[65536], absCounts[4096];
+// Compiled code making an instruction's clock steps one by one: first all it counted before it
+void ngpJitSettle(unsigned before) {
+	struct Jit* jit = jitState;
+	int32_t const counted = jit->shared.cycles + (int32_t) jit->shared.budget + (int32_t) before;
+	if (counted > 0) {
+		ngpCpuCommit((unsigned) counted);
+	}
+	jit->shared.cycles = -(int32_t) jit->shared.budget - (int32_t) before;
+}
 
-static void interpret(struct Jit* jit) {
-	if (debug.stats && ngpCodeRegion(M.cpu.pc) == NGP_IO) {
+// ... and after it, on in the block when the run loop would do nothing first (no interrupt to take, the
+// frame not at its end, and the buses and flash as the block was compiled for), with a new budget
+unsigned ngpJitResume(unsigned before) {
+	struct Jit* jit = jitState;
+	if (ngp.runEnd || ngpCpuWouldInterrupt() || jit->flashChanges != ngp.flashRewrites || memcmp(jit->bus, M.bus, sizeof(jit->bus)) ||
+		M.flash[0].mode != NGP_FLASH_READ || M.flash[1].mode != NGP_FLASH_READ) {
+		return 0;
+	}
+	uint32_t const budget = ngpCpuBudget();
+	jit->shared.budget = budget;
+	jit->shared.cycles = -(int32_t) budget - (int32_t) before;
+	++jit->resumes;
+	return 1;
+}
+
+void ngpJitPiece(unsigned clocks) {
+	ngpCpuCommit(clocks);
+}
+
+void ngpJitPieceAt(unsigned clocks, uint32_t mar) {
+	M.cpu.mar = mar;
+	ngpCpuCommit(clocks);
+}
+
+// Why an instruction went to the interpreter (for the statistics)
+enum Cause { C_STEP, C_FLASH, C_NEED, C_UNSEEN, C_EMPTY, C_QUEUE, C_RAM, C_CAUSES };
+static char const* const causeNames[C_CAUSES] = { "step", "flash", "time", "unseen", "uncompilable", "queue", "outside" };
+static uint64_t ldirTo[4096], ldirFrom[4096];
+static uint64_t opCounts[65536], absCounts[4096], causeClocks[C_CAUSES], compiledClocks, boundaryClocks;
+// For time: which limit the budget had (timers, Z80 in step, Z80 ahead, the display), and its size
+static uint64_t limitCounts[4], budgetLog[16], needLog[16];
+
+static unsigned log2of(uint32_t n) {
+	unsigned k = 0;
+	while (n > 1 && k < 15) {
+		n >>= 1;
+		++k;
+	}
+	return k;
+}
+
+static void noteLimit(uint32_t budget, uint32_t need) {
+	unsigned const rate = M.clockRate & 7;
+	uint64_t const flush = ngp.pending < ngp.pendingBound ? (uint64_t) (ngp.pendingBound - ngp.pending - 1) >> rate : 0;
+	unsigned which = 0;
+	if (flush > budget) {
+		which = M.clock[NGP_APU] <= M.clock[NGP_KGE] ? (M.clock[NGP_APU] > M.clock[NGP_CPU] + 64 * ngp.scalar[NGP_CPU] ? 2 : 1) : 3;
+	}
+	++limitCounts[which];
+	++budgetLog[log2of(budget)];
+	++needLog[log2of(need)];
+}
+
+static void interpret(struct Jit* jit, enum Cause cause) {
+	if (!debug.stats) {
+		ngpCpuExact();
+		++jit->interpreted;
+		return;
+	}
+	uint64_t const start = ngp.cpuClocks;
+	uint32_t const at = M.cpu.pc;
+	unsigned index = 0;
+	if (ngpCodeRegion(M.cpu.pc) == NGP_IO) {
 		++jit->interpretedElsewhere;
-	} else if (debug.stats) {
+		cause = C_RAM;
+	} else {
 		uint32_t const pc = M.cpu.pc;
 		unsigned const op = ngpCodePeek(pc);
 		unsigned second = 0;
@@ -435,10 +532,23 @@ static void interpret(struct Jit* jit) {
 		} else if (op >= 0xc8) {
 			second = ngpCodePeek(pc + 1);
 		}
-		++opCounts[op << 8 | second];
+		index = op << 8 | second;
+		if (op >= 0x80 && op < 0xa0 && second == 0x11) {
+			// LDIR: where to (XDE, or XIX after 0x85 or 0x95), and from (XHL or XIY)
+			uint32_t const to = (op & 7) == 5 ? M.cpu.x[0] : *(uint32_t*) ((uint8_t*) &M.cpu + registerOffset(0xe8, 4, M.cpu.rfp));
+			uint32_t const from = (op & 7) == 5 ? M.cpu.x[1] : *(uint32_t*) ((uint8_t*) &M.cpu + registerOffset(0xec, 4, M.cpu.rfp));
+			++ldirTo[to >> 12 & 0xfff];
+			++ldirFrom[from >> 12 & 0xfff];
+		}
 	}
 	ngpCpuExact();
 	++jit->interpreted;
+	uint64_t const clocks = ngp.cpuClocks - start;
+	causeClocks[cause] += clocks;
+	if (cause != C_RAM) {
+		opCounts[index] += clocks;
+	}
+	(void) at;
 }
 
 bool ngpJitActive(void) {
@@ -458,12 +568,15 @@ static bool queueIsCode(void) {
 void ngpJitRunLoop(void) {
 	struct Jit* jit = jitState;
 	while (!ngp.runEnd) {
+		uint64_t const before = ngp.cpuClocks;
 		if (!ngpCpuBoundary()) {
+			boundaryClocks += ngp.cpuClocks - before;
 			continue;
 		}
+		boundaryClocks += ngp.cpuClocks - before;
 		if (jit->steps) {
 			--jit->steps;
-			interpret(jit);
+			interpret(jit, C_STEP);
 			continue;
 		}
 		if (jit->flashChanges != ngp.flashRewrites || memcmp(jit->bus, M.bus, sizeof(jit->bus)) || jit->flushRequested) {
@@ -478,13 +591,16 @@ void ngpJitRunLoop(void) {
 			ngpJitFlush();
 		}
 		if (M.flash[0].mode != NGP_FLASH_READ || M.flash[1].mode != NGP_FLASH_READ) {
-			interpret(jit);
+			interpret(jit, C_FLASH);
 			continue;
 		}
 		uint32_t const budget = ngpCpuBudget();
 		if (jit->need) {
 			if (budget < jit->need) {
-				interpret(jit);
+				if (debug.stats) {
+					noteLimit(budget, jit->need);
+				}
+				interpret(jit, C_NEED);
 				continue;
 			}
 			jit->need = 0;
@@ -492,32 +608,47 @@ void ngpJitRunLoop(void) {
 		uint64_t const key = blockKey(M.cpu.pc, M.cpu.rfp, M.cpu.piqHead, M.cpu.piqSize, M.cpu.pic);
 		struct LookupEntry* cached = &jit->lookup[lookupHash(key)];
 		void* entry = cached->key == key ? cached->entry : NULL;
+		enum Cause cause = C_QUEUE;
 		if (!entry) {
 			struct Block* block = getBlock(jit, key);
 			entry = block ? block->entry : NULL;
+			cause = !block ? C_UNSEEN : C_EMPTY;
 			if (entry) {
 				cached->key = key;
 				cached->entry = entry;
+				cause = C_QUEUE;
 			}
 		}
 		if (!entry || !queueIsCode()) {
-			interpret(jit);
+			interpret(jit, cause);
 			continue;
 		}
 		if (debug.check) {
 			checkStart();
 		}
+		uint64_t const enteredAt = ngp.cpuClocks;
 		jit->shared.cycles = -(int32_t) budget;
+		jit->shared.budget = budget;
 		++jit->entries;
 		int const reason = jit->enter(entry);
 		++jit->exits[reason];
-		uint32_t const counted = (uint32_t) (jit->shared.cycles + (int32_t) budget);
+		// (the budget is the block's last: it goes on with a new one after an event within it)
+		uint32_t const counted = (uint32_t) (jit->shared.cycles + (int32_t) jit->shared.budget);
 		if (counted) {
+			bool const endedBefore = ngp.runEnd;
 			ngpCpuCommit(counted);
+			if (debug.stats && !endedBefore && ngp.runEnd) {
+				static int shown;
+				if (shown++ < 10) {
+					fprintf(stderr, "pckt jit: overshoot: block %06x reason %d budget %u counted %u entered at %llu pc now %06x\n", keyPc(key), reason,
+						jit->shared.budget, counted, (unsigned long long) enteredAt, (unsigned) M.cpu.pc);
+				}
+			}
 		}
 		if (reason == EXIT_JUMPED) {
 			ngpCpuFinishJump();
 		}
+		compiledClocks += ngp.cpuClocks - enteredAt;
 		if (debug.check) {
 			checkAgainst(key);
 		}
@@ -547,12 +678,34 @@ void ngpJitRunLoop(void) {
 }
 
 static void printStats(const struct Jit* jit) {
+	fprintf(stderr, "pckt jit: %llu resumes\n", (unsigned long long) jit->resumes);
 	fprintf(stderr, "pckt jit: %llu entries, exits check %llu lookup %llu link %llu step %llu; %llu compiles, %llu not compilable, "
 		"%llu interpreted, %llu flushes, %zu KiB code\n",
 		(unsigned long long) jit->entries, (unsigned long long) jit->exits[EXIT_CHECK], (unsigned long long) jit->exits[EXIT_LOOKUP],
 		(unsigned long long) jit->exits[EXIT_LINK], (unsigned long long) jit->exits[EXIT_STEP], (unsigned long long) jit->compiles,
 		(unsigned long long) jit->failed, (unsigned long long) jit->interpreted, (unsigned long long) jit->flushes,
 		(size_t) ((jit->codeNext - jit->bodyStart) + (jit->coldNext - jit->coldStart)) >> 10);
+	uint64_t interpreted = 0;
+	for (int i = 0; i < C_CAUSES; ++i) {
+		interpreted += causeClocks[i];
+	}
+	uint64_t const total = compiledClocks + interpreted + boundaryClocks;
+	fprintf(stderr, "pckt jit: clocks compiled %.2f%%, interpreted %.2f%%, halted, spin skips or interrupts %.2f%%; interpreted by cause:",
+		100.0 * compiledClocks / (total ? total : 1), 100.0 * interpreted / (total ? total : 1), 100.0 * boundaryClocks / (total ? total : 1));
+	for (int i = 0; i < C_CAUSES; ++i) {
+		fprintf(stderr, " %s %.2f%%", causeNames[i], 100.0 * causeClocks[i] / (total ? total : 1));
+	}
+	fprintf(stderr, "\n");
+	fprintf(stderr, "pckt jit: time limits: timers %llu, Z80 in step %llu, Z80 ahead %llu, display %llu; budget log2",
+		(unsigned long long) limitCounts[0], (unsigned long long) limitCounts[1], (unsigned long long) limitCounts[2], (unsigned long long) limitCounts[3]);
+	for (int i = 0; i < 16; ++i) {
+		fprintf(stderr, " %llu", (unsigned long long) budgetLog[i]);
+	}
+	fprintf(stderr, "; need log2");
+	for (int i = 0; i < 16; ++i) {
+		fprintf(stderr, " %llu", (unsigned long long) needLog[i]);
+	}
+	fprintf(stderr, "\n");
 	for (int k = 0; k < 24; ++k) {
 		unsigned best = 0;
 		for (unsigned i = 1; i < 65536; ++i) {
@@ -561,9 +714,22 @@ static void printStats(const struct Jit* jit) {
 		if (!opCounts[best]) {
 			break;
 		}
-		fprintf(stderr, "pckt jit: interpreted %02x.%02x %llu\n", best >> 8, best & 0xff, (unsigned long long) opCounts[best]);
+		fprintf(stderr, "pckt jit: interpreted %02x.%02x %.2f%%\n", best >> 8, best & 0xff, 100.0 * opCounts[best] / (total ? total : 1));
 		opCounts[best] = 0;
 	}
+	fprintf(stderr, "pckt jit: LDIR to (4 KiB pages):");
+	for (unsigned i = 0; i < 4096; ++i) {
+		if (ldirTo[i] > 100) {
+			fprintf(stderr, " %03x:%llu", i, (unsigned long long) ldirTo[i]);
+		}
+	}
+	fprintf(stderr, "; from:");
+	for (unsigned i = 0; i < 4096; ++i) {
+		if (ldirFrom[i] > 100) {
+			fprintf(stderr, " %03x:%llu", i, (unsigned long long) ldirFrom[i]);
+		}
+	}
+	fprintf(stderr, "\n");
 	fprintf(stderr, "pckt jit: interpreted outside the cartridge (RAM, or flash not in its read mode) %llu\n",
 		(unsigned long long) jit->interpretedElsewhere);
 	fprintf(stderr, "pckt jit: interpreted absolute operands by 4 KiB:");

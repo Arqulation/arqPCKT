@@ -461,6 +461,9 @@ void ngpApuRun(void) {
 // the timer that interrupts it: ngpApuSettle's callers) puts it back as saved, its RAM through a log of
 // what it wrote, and runs it in step to the CPU's clock first. Either way it does what it would have.
 
+#ifndef AHEAD_MARGIN
+#define AHEAD_MARGIN 64u // the CPU chip's clocks
+#endif
 #ifndef AHEAD_WINDOW
 #define AHEAD_WINDOW 2048u // the CPU chip's clocks
 #endif
@@ -476,6 +479,12 @@ static struct {
 	uint16_t address[4096];
 	uint8_t data[4096];
 } ahead;
+
+// The run-ahead's saved state, for the recompiler's check mode (jit.c) to save and put back
+void* ngpApuAheadState(size_t* size) {
+	*size = sizeof ahead;
+	return &ahead;
+}
 
 void ngpApuAheadReset(void) {
 	ahead.active = false;
@@ -528,7 +537,7 @@ void ngpApuCatchUp(void) {
 	ahead.active = false; // (the CPU has passed all it did)
 	// Ahead, by the window, short of a margin before the timers' next event (which may raise its
 	// interrupt: then it would be put back)
-	uint32_t const margin = 512u << (ngp.m.clockRate & 7);
+	uint32_t const margin = AHEAD_MARGIN << (ngp.m.clockRate & 7);
 	uint32_t const toEvent = ngp.pendingBound > ngp.pending ? ngp.pendingBound - ngp.pending : 0;
 	uint32_t clocks = toEvent > margin ? toEvent - margin : 0;
 	clocks = clocks < AHEAD_WINDOW ? clocks : AHEAD_WINDOW;

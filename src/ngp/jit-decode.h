@@ -43,7 +43,17 @@ enum InstKind {
 	K_POP,    // reg popped
 	K_CALL,   // the next instruction's address pushed, to target
 	K_RET,    // to the address popped
+	K_MSHIFT, // mem shifted by 1 (alu: RLC RRC RL RR SLA SRA SLL SRL), with flags
+	K_MBIT,   // RES SET CHG BIT TSET (alu 0-4) of mem's bit imm
+	K_JPC,    // to target if cond holds (target a constant)
+	K_CALLC,  // as CALL, if cond holds
+	K_RETC,   // as RET, if cond holds
+	K_RETI,   // SR and the address popped, INTNEST counted down
+	K_MPUSH,  // mem (a constant address) pushed
+	K_MLDM,   // (target) = mem
 };
+
+enum { BIT_RES, BIT_SET, BIT_CHG, BIT_BIT, BIT_TSET };
 
 // A memory operand's address: a long register's (XRR), with a displacement (XRR+d), a constant, or a
 // register's stepped down before (-XRR) or up after (XRR+)
@@ -67,10 +77,39 @@ struct Inst {
 	// The memory operand
 	uint8_t mem, memReg, memSize, memStep;
 	uint32_t memDisp;
+	// A constant address outside the console's RAM: the access is the bus's (compiled code makes the
+	// instruction's clock steps one by one, and the block ends after it)
+	bool memSlow;
 };
+
+// Instructions whose one operand's access (a read, a write, or a read then a write) may go through the
+// bus: those outside the console's RAM
+static inline bool slowCapable(const struct Inst* in) {
+	switch (in->kind) {
+	case K_MLD:
+	case K_MALU:
+	case K_MALUW:
+	case K_MINC:
+	case K_MDEC:
+	case K_MST:
+	case K_MSHIFT:
+	case K_MBIT:
+	case K_MLDM:
+		return true;
+	default:
+		return false;
+	}
+}
 
 static inline bool memInRam(uint32_t address, unsigned size) {
 	return address >= 0x4000 && address + size - 1 <= 0x6fff;
+}
+
+// Where the probe puts a register-based operand (jit.c), whose odd address compiled code counts as it
+// runs: a constant address there is left to the interpreter, so as not to be taken for one
+#define PROBE_AT 0x5000u
+static inline bool nearProbe(uint32_t address) {
+	return address + 16 >= PROBE_AT && address < PROBE_AT + 16;
 }
 
 // A register of size bytes by its 3-bit code, as tlcsR3_.
@@ -287,6 +326,31 @@ static __attribute__((unused)) bool decodeSourceOps(struct Inst* in, unsigned si
 		}
 		in->kind = group == 0x60 ? K_MINC : K_MDEC;
 		in->imm = data & 7 ? data & 7 : 8;
+	} else if (group == 0x78) {
+		if (size == 4) {
+			return false;
+		}
+		in->kind = K_MSHIFT;
+		in->alu = data & 7;
+	} else if (data == 0x04) {
+		// PUSH (mem), of a constant address (the stack's is the access compiled code checks as it runs)
+		if (size == 4 || in->mem != MEM_ABS) {
+			return false;
+		}
+		in->kind = K_MPUSH;
+		in->reg = 0;
+	} else if (data == 0x19) {
+		// LD (nn),(mem)
+		if (size == 4) {
+			return false;
+		}
+		in->kind = K_MLDM;
+		in->target = ngpCodePeek(at + 1) | ngpCodePeek(at + 2) << 8;
+		in->reg = 0;
+		length += 2;
+		if (!memInRam(in->target, size) || nearProbe(in->target)) {
+			return false;
+		}
 	} else if (data >= 0x80) {
 		in->alu = alus[(data - 0x80) >> 4];
 		if (data & 8) {
@@ -327,10 +391,37 @@ static __attribute__((unused)) bool decodeTargetOps(struct Inst* in, uint32_t at
 		in->kind = K_MST;
 		in->size = in->memSize = data < 0x50 ? 1 : data < 0x60 ? 2 : 4;
 		in->src = (uint8_t) decodeR3(in->size, data);
+	} else if (data >= 0xa8 && data < 0xd0) {
+		static const uint8_t ops[5] = { BIT_TSET, BIT_RES, BIT_SET, BIT_CHG, BIT_BIT };
+		in->kind = K_MBIT;
+		in->alu = ops[(data - 0xa8) >> 3];
+		in->imm = data & 7;
+		in->size = in->memSize = 1;
+	} else if (data >= 0xd0 && data < 0xf0 && in->mem == MEM_ABS) {
+		// JP cc and CALL cc to a constant address (T: always)
+		in->kind = data < 0xe0 ? K_JPC : K_CALLC;
+		in->cond = data & 15;
+		in->target = in->memDisp & 0xffffff;
+		in->mem = MEM_NONE;
+		if (in->kind == K_CALLC) {
+			decodeStack(in, true, 4);
+		}
+		if (in->cond == 0) {
+			return false;
+		}
+	} else if (data >= 0xf0 && in->op == 0xb0) {
+		// RET cc (its first byte 0xb0)
+		in->kind = K_RETC;
+		in->cond = data & 15;
+		in->target = in->address;
+		decodeStack(in, false, 4);
+		if (in->cond == 0) {
+			return false;
+		}
 	} else {
 		return false;
 	}
-	if (in->kind != K_MST || !in->srcImm) {
+	if ((in->kind == K_MST && !in->srcImm) || in->kind == K_LDA) {
 		if (registerOffset(in->kind == K_LDA ? in->reg : in->src, in->size, rfp) < 0) {
 			return false;
 		}
@@ -423,6 +514,12 @@ static __attribute__((unused)) bool decodeInst(struct Inst* in, uint32_t address
 		in->target = address;
 		decodeStack(in, false, 4);
 		return true;
+	case 0x07:
+		in->kind = K_RETI;
+		in->length = 1;
+		in->target = address;
+		decodeStack(in, false, 6);
+		return true;
 	case 0x1c:
 	case 0x1d:
 		in->kind = K_CALL;
@@ -514,8 +611,11 @@ static __attribute__((unused)) bool decodeInst(struct Inst* in, uint32_t address
 		if (!ok) {
 			return false;
 		}
-		if (in->mem == MEM_ABS && in->kind != K_LDA && !memInRam(in->memDisp, in->memSize)) {
-			return false;
+		if (in->mem == MEM_ABS && in->kind != K_LDA && (!memInRam(in->memDisp, in->memSize) || nearProbe(in->memDisp))) {
+			if (!slowCapable(in) || memInRam(in->memDisp, in->memSize) || (in->memDisp & 0xffffff) + in->memSize > 0x1000000) {
+				return false;
+			}
+			in->memSlow = true;
 		}
 		return true;
 	}
@@ -528,7 +628,8 @@ static __attribute__((unused)) bool decodeInst(struct Inst* in, uint32_t address
 
 // Instructions after which the block can't go on: those that always branch.
 static inline bool instEnds(const struct Inst* in) {
-	return in->kind == K_JP || in->kind == K_CALL || in->kind == K_RET || (in->kind == K_JR && in->cond == 8);
+	return in->kind == K_JP || in->kind == K_CALL || in->kind == K_RET || in->kind == K_RETI || (in->kind == K_JR && in->cond == 8) ||
+		((in->kind == K_JPC || in->kind == K_CALLC || in->kind == K_RETC) && in->cond == 8);
 }
 
 #endif

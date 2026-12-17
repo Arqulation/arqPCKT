@@ -36,10 +36,11 @@ void ngpBackendPatch(uint8_t* site, const void* target) {
 
 // The way in: the host's registers kept, the block's entered with the clocks it may count.
 static void emitEnter(struct Jit* jit, struct Emitter* e) {
-	aPush(e, 29, LR, 64);
+	aPush(e, 29, LR, 80);
 	aStp(e, R_CPU, R_CYC, 16);
 	aStp(e, R_SHARED, R_RAM, 32);
 	aStp(e, R_CHANGES, 24, 48);
+	aStp(e, 25, 26, 64);
 	aMovImm64(e, R_CPU, (uint64_t) (uintptr_t) &ngp.m.cpu);
 	aMovImm64(e, R_SHARED, (uint64_t) (uintptr_t) &jit->shared);
 	aMovImm64(e, R_RAM, (uint64_t) (uintptr_t) ngp.m.ram - 0x4000);
@@ -52,10 +53,11 @@ static void emitEnter(struct Jit* jit, struct Emitter* e) {
 static void emitExit(struct Emitter* e) {
 	aStr(e, R_CYC, R_SHARED, SHARED(cycles));
 	aLdr(e, 0, R_SHARED, SHARED(reason));
+	aLdp(e, 25, 26, 64);
 	aLdp(e, R_CHANGES, 24, 48);
 	aLdp(e, R_SHARED, R_RAM, 32);
 	aLdp(e, R_CPU, R_CYC, 16);
-	aPop(e, 29, LR, 64);
+	aPop(e, 29, LR, 80);
 	aRet(e);
 }
 
@@ -93,10 +95,62 @@ struct Compiler {
 	int linkCount;
 	bool link;
 	// Guards that leave before their instruction, and its step
-	uint8_t* guardSites[MAX_BLOCK_INSTS];
-	const struct Step* guardSteps[MAX_BLOCK_INSTS];
+	uint8_t* guardSites[2 * MAX_BLOCK_INSTS];
+	const struct Step* guardSteps[2 * MAX_BLOCK_INSTS];
 	int guardCount;
+	// The instruction being made with its clock steps one by one (the careful copy's, where an event
+	// falls in it): its data accesses' register-based address kept in w24, its exits making its steps
+	const struct Step* precise;
+	// ... with its accesses through the bus (an operand outside the console's RAM); the steps made so far
+	bool slow;
+	unsigned pieceAt;
+	// The block's steps; after an instruction made one by one that goes on to the next, back into the
+	// careful copy at it (when the run loop would have nothing to do first): its checks, and those ways in
+	const struct Step* steps;
+	int count;
+	uint8_t* careful[MAX_BLOCK_INSTS];
+	uint8_t* resumeSites[4 * MAX_BLOCK_INSTS];
+	int resumeTo[4 * MAX_BLOCK_INSTS];
+	int resumeCount;
 };
+
+static void callHelper(struct Emitter* e, const void* function) {
+	aMovImm64(e, 16, (uint64_t) (uintptr_t) function);
+	aBlr(e, 16);
+}
+
+// An instruction's clock steps one way, made one by one as the interpreter makes them
+static void emitPieces(struct Compiler* c, const struct Step* step, int way, bool toData) {
+	struct Emitter* e = &c->e;
+	for (unsigned i = c->pieceAt; i < step->pieceCount[way]; ++i) {
+		if (toData && step->pieces[way][i].kind == PIECE_DATA) {
+			c->pieceAt = i + 1;
+			return;
+		}
+		const struct Piece* p = &step->pieces[way][i];
+		switch (p->kind) {
+		case PIECE_STEP:
+			aMovImm(e, 0, p->clocks);
+			callHelper(e, (const void*) ngpJitPiece);
+			break;
+		case PIECE_FETCH:
+			aMovImm(e, 0, p->clocks);
+			aMovImm(e, 1, p->address);
+			callHelper(e, (const void*) ngpJitPieceAt);
+			break;
+		default:
+			aMovImm(e, 0, p->size);
+			if (nearProbe(p->address)) {
+				aAddImm(e, 1, 24, (int32_t) (p->address - PROBE_AT), 2);
+			} else {
+				aMovImm(e, 1, p->address);
+			}
+			callHelper(e, (const void*) ngpCpuDataSteps);
+			break;
+		}
+	}
+	c->pieceAt = step->pieceCount[way];
+}
 
 static int reg(const struct Compiler* c, unsigned id, unsigned size) {
 	return registerOffset(id, size, c->rfp);
@@ -317,6 +371,33 @@ static void emitExitAt(struct Compiler* c, const struct Boundary* b, unsigned cl
 // The way out with a reason (-1: on to the block there, by a link)
 static void emitExitAs(struct Compiler* c, const struct Boundary* b, unsigned clocks, int reason, unsigned need) {
 	struct Emitter* e = &c->e;
+	if (c->precise) {
+		// Its steps made (all before it counted already), then back to the run loop, where an event may
+		// have left an interrupt to take
+		const struct Step* p = c->precise;
+		if (b->pc == ~0u) {
+			aMov(e, 25, 7);
+		}
+		// (each way out makes the rest of its own steps, from where the instruction's body has got to)
+		unsigned const from = c->pieceAt;
+		emitPieces(c, p, b == &p->after[1] ? 1 : 0, false);
+		c->pieceAt = from;
+		if (b->pc == ~0u) {
+			aMov(e, 7, 25);
+		}
+		clocks = p->before;
+		reason = reason < 0 ? EXIT_LOOKUP : reason;
+		int const next = (int) (p - c->steps) + 1;
+		if (b == &p->after[0] && reason == EXIT_LOOKUP && p->falls && next < c->count && c->resumeCount < 4 * MAX_BLOCK_INSTS) {
+			aMovImm(e, 0, p->before + p->clocks[0]);
+			callHelper(e, (const void*) ngpJitResume);
+			uint8_t* out = aCbz(e, 0, NULL);
+			aLdr(e, R_CYC, R_SHARED, SHARED(cycles));
+			c->resumeSites[c->resumeCount] = aB(e, NULL);
+			c->resumeTo[c->resumeCount++] = next;
+			patchHere(e, out);
+		}
+	}
 	if (reason == EXIT_CHECK) {
 		aMovImm(e, 0, need);
 		aStr(e, 0, R_SHARED, SHARED(need));
@@ -417,7 +498,9 @@ static void emitAddress(struct Compiler* c, const struct Step* step) {
 	} else {
 		aMov(e, 6, 5);
 	}
-	if (access) {
+	if (access && c->slow) {
+		aAndBits(e, 6, 6, 0, 24);
+	} else if (access) {
 		aAndBits(e, 6, 6, 0, 24);
 		aDpImm(e, A_SUB_IMM, 3, 6, 0x4000);
 		aMovImm(e, 4, 0x3000 - in->memSize);
@@ -432,7 +515,9 @@ static void emitAddress(struct Compiler* c, const struct Step* step) {
 		aDpImm(e, A_ADD_IMM, 5, 5, in->memStep);
 		aStr(e, 5, R_CPU, (unsigned) reg(c, in->memReg, 4));
 	}
-	if (access && step->extra) {
+	if (c->precise) {
+		aMov(e, 24, 6);
+	} else if (access && step->extra) {
 		aUbfx(e, 3, 6, 0, 1);
 		if (!(step->extra & (step->extra - 1))) {
 			aDp(e, A_ADD, R_CYC, R_CYC, 3, S_LSL, (unsigned) __builtin_ctz(step->extra));
@@ -445,6 +530,19 @@ static void emitAddress(struct Compiler* c, const struct Step* step) {
 
 static void memLoad(struct Compiler* c, int rt, unsigned size) {
 	struct Emitter* e = &c->e;
+	if (c->slow) {
+		// The steps before it, then the bus's read (its own steps)
+		aMov(e, 24, 6);
+		emitPieces(c, c->precise, 0, true);
+		aMovImm(e, 0, size);
+		aMov(e, 1, 24);
+		callHelper(e, (const void*) ngpCpuBusRead);
+		if (rt) {
+			aMov(e, rt, 0);
+		}
+		aMov(e, 6, 24); // (the address again, for a write after)
+		return;
+	}
 	aLdst(e, size == 1 ? L_LDRB : size == 2 ? L_LDRH : L_LDR, rt, R_RAM, 6, L_UXTW);
 	aStr(e, 6, R_CPU, OFF(mar));
 }
@@ -452,6 +550,16 @@ static void memLoad(struct Compiler* c, int rt, unsigned size) {
 // A store: the bytes, the bus's address and data, and the changes counted (one for each byte).
 static void memStore(struct Compiler* c, int rt, unsigned size) {
 	struct Emitter* e = &c->e;
+	if (c->slow) {
+		aMov(e, 24, 6);
+		aMov(e, 26, rt);
+		emitPieces(c, c->precise, 0, true);
+		aMovImm(e, 0, size);
+		aMov(e, 1, 24);
+		aMov(e, 2, 26);
+		callHelper(e, (const void*) ngpCpuBusWrite);
+		return;
+	}
 	aLdst(e, size == 1 ? L_STRB : size == 2 ? L_STRH : L_STR, rt, R_RAM, 6, L_UXTW);
 	aStr(e, 6, R_CPU, OFF(mar));
 	aStrh(e, rt, R_CPU, OFF(mdr));
@@ -460,10 +568,92 @@ static void memStore(struct Compiler* c, int rt, unsigned size) {
 	aStrX(e, 4, R_CHANGES, 0);
 }
 
+// A shift or rotate by 1 (tlcsShift_), of w0's low size bytes: the result in w3, C, then the rest of the
+// flags (tlcsAlgorithmShifted_).
+static void emitShift1(struct Compiler* c, unsigned kind, unsigned size) {
+	struct Emitter* e = &c->e;
+	unsigned const top = 8 * size - 1;
+	switch (kind) {
+	case 0: // RLC
+		aUbfx(e, 4, 0, top, 1);
+		aDp(e, A_ORR, 3, 4, 0, S_LSL, 1);
+		break;
+	case 1: // RRC
+		aUbfx(e, 4, 0, 0, 1);
+		aUbfx(e, 3, 0, 1, top);
+		aDp(e, A_ORR, 3, 3, 4, S_LSL, top);
+		break;
+	case 2: // RL
+		aLdrb(e, 1, R_CPU, OFF(cf));
+		aUbfx(e, 4, 0, top, 1);
+		aDp(e, A_ORR, 3, 1, 0, S_LSL, 1);
+		break;
+	case 3: // RR
+		aLdrb(e, 1, R_CPU, OFF(cf));
+		aUbfx(e, 4, 0, 0, 1);
+		aUbfx(e, 3, 0, 1, top);
+		aDp(e, A_ORR, 3, 3, 1, S_LSL, top);
+		break;
+	case 4: // SLA
+	case 6: // SLL (as SLA)
+		aUbfx(e, 4, 0, top, 1);
+		aDp(e, A_ORR, 3, ZR, 0, S_LSL, 1);
+		break;
+	case 5: // SRA
+		aUbfx(e, 4, 0, 0, 1);
+		aUbfx(e, 3, 0, 1, top);
+		aLogicImm(e, A_AND_IMM, 1, 0, 1u << top);
+		aDp(e, A_ORR, 3, 3, 1, S_LSL, 0);
+		break;
+	default: // SRL
+		aUbfx(e, 4, 0, 0, 1);
+		aUbfx(e, 3, 0, 1, top);
+		break;
+	}
+	maskTo(c, 3, size);
+	setFlag(c, OFF(cf), 4);
+	setFlagTo(c, OFF(nf), 0);
+	setFlagTo(c, OFF(hf), 0);
+	setParity(c, size);
+	setZeroSign(c, size);
+}
+
+// The stack's address for a push of size bytes in w2 (XSP in w5), guarded; the guard leaves before the
+// instruction, so it comes before any access
+static void stackPushAddress(struct Compiler* c, const struct Step* step, unsigned size) {
+	struct Emitter* e = &c->e;
+	aLdr(e, 5, R_CPU, (unsigned) reg(c, 0xfc, 4));
+	aDpImm(e, A_SUB_IMM, 2, 5, size);
+	aAndBits(e, 2, 2, 0, 24);
+	aDpImm(e, A_SUB_IMM, 3, 2, 0x4000);
+	aMovImm(e, 4, 0x3000 - size);
+	aDp(e, A_SUBS, ZR, 3, 4, S_LSL, 0);
+	c->guardSites[c->guardCount] = aBcond(e, C_HI, NULL);
+	c->guardSteps[c->guardCount++] = step;
+}
+
 static void emitMemory(struct Compiler* c, const struct Step* step) {
 	struct Emitter* e = &c->e;
 	const struct Inst* in = &step->in;
 	unsigned const size = in->size;
+	if (in->kind == K_MPUSH) {
+		// The stack's guard first, then the read of the constant address, XSP, the odd address's clock
+		stackPushAddress(c, step, size);
+		aMovImm(e, 6, in->memDisp);
+		memLoad(c, 0, size);
+		aDpImm(e, A_SUB_IMM, 5, 5, size);
+		aStr(e, 5, R_CPU, (unsigned) reg(c, 0xfc, 4));
+		if (c->precise) {
+			aMov(e, 24, 2);
+		} else if (step->extra) {
+			aUbfx(e, 3, 2, 0, 1);
+			aMovImm(e, 4, step->extra);
+			aMadd(e, R_CYC, 3, 4, R_CYC);
+		}
+		aMov(e, 6, 2);
+		memStore(c, 0, size);
+		return;
+	}
 	emitAddress(c, step);
 	switch (in->kind) {
 	case K_LDA:
@@ -474,8 +664,8 @@ static void emitMemory(struct Compiler* c, const struct Step* step) {
 		storeReg(c, 0, in->reg, size);
 		break;
 	case K_MALU:
-		loadReg(c, 0, in->reg, size);
 		memLoad(c, 1, size);
+		loadReg(c, 0, in->reg, size);
 		emitAlu(c, in->alu, size, in->reg, true);
 		break;
 	case K_MALUW:
@@ -512,6 +702,48 @@ static void emitMemory(struct Compiler* c, const struct Step* step) {
 		break;
 	case K_RET:
 		memLoad(c, 7, 4);
+		emitExitAs(c, &step->after[1], step->before + step->clocks[1], EXIT_JUMPED, 0);
+		break;
+	case K_MSHIFT:
+		memLoad(c, 0, size);
+		emitShift1(c, in->alu, size);
+		memStore(c, 3, size);
+		break;
+	case K_MBIT: {
+		unsigned const mask = 1u << (in->imm & 7);
+		memLoad(c, 0, 1);
+		if (in->alu == BIT_BIT || in->alu == BIT_TSET) {
+			setFlagTo(c, OFF(nf), 0);
+			setFlagTo(c, OFF(vf), 0);
+			setFlagTo(c, OFF(hf), 1);
+			setFlagTo(c, OFF(sf), 0);
+			aUbfx(e, 1, 0, in->imm & 7, 1);
+			aLogicImm(e, A_EOR_IMM, 1, 1, 1);
+			setFlag(c, OFF(zf), 1);
+			if (in->alu == BIT_BIT) {
+				break;
+			}
+		}
+		if (in->alu == BIT_RES) {
+			aLogicImm(e, A_AND_IMM, 0, 0, ~mask);
+		} else {
+			aLogicImm(e, in->alu == BIT_CHG ? A_EOR_IMM : A_ORR_IMM, 0, 0, mask);
+		}
+		memStore(c, 0, 1);
+		break;
+	}
+	case K_MLDM:
+		memLoad(c, 0, size);
+		aMovImm(e, 6, in->target);
+		memStore(c, 0, size);
+		break;
+	case K_RETI:
+		// SR, then PC (kept in w24 over the call that sets SR and counts INTNEST down)
+		memLoad(c, 0, 2);
+		aDpImm(e, A_ADD_IMM, 6, 6, 2);
+		memLoad(c, 25, 4);
+		callHelper(e, (const void*) ngpCpuReti);
+		aMov(e, 7, 25);
 		emitExitAs(c, &step->after[1], step->before + step->clocks[1], EXIT_JUMPED, 0);
 		break;
 	case K_MST:
@@ -553,9 +785,40 @@ static void emitBitOp(struct Compiler* c, const struct Inst* in) {
 	storeReg(c, 0, in->reg, in->size);
 }
 
+static void emitInst(struct Compiler* c, const struct Step* step, bool last, bool endStep);
+
+// An instruction made with its clock steps one by one: all counted before it first (and the bus's last
+// address there), then it, its accesses through the bus if slow, then back to the run loop
+static void emitPrecise(struct Compiler* c, const struct Step* step, bool slow, bool endStep) {
+	struct Emitter* e = &c->e;
+	if (step->pieceCount[0] == 0xff || step->pieceCount[1] == 0xff) {
+		emitExitAt(c, &step->at, step->before, true);
+		return;
+	}
+	aStr(e, R_CYC, R_SHARED, SHARED(cycles));
+	aMovImm(e, 0, step->before);
+	callHelper(e, (const void*) ngpJitSettle);
+	aLdr(e, R_CYC, R_SHARED, SHARED(cycles));
+	if (step->at.known && step->at.mar != ~0u) {
+		aMovImm(e, 0, step->at.mar);
+		aStr(e, 0, R_CPU, OFF(mar));
+	}
+	c->precise = step;
+	c->slow = slow;
+	c->pieceAt = 0;
+	emitInst(c, step, true, endStep);
+	c->precise = NULL;
+	c->slow = false;
+	c->pieceAt = 0;
+}
+
 static void emitInst(struct Compiler* c, const struct Step* step, bool last, bool endStep) {
 	struct Emitter* e = &c->e;
 	const struct Inst* in = &step->in;
+	if (in->memSlow && !c->slow) {
+		emitPrecise(c, step, true, endStep);
+		return;
+	}
 	switch (in->kind) {
 	case K_NOP:
 		break;
@@ -664,12 +927,43 @@ static void emitInst(struct Compiler* c, const struct Step* step, bool last, boo
 		break;
 	case K_CALL:
 	case K_RET:
+	case K_RETI:
 		emitMemory(c, step);
 		return;
+	case K_MSHIFT:
+	case K_MBIT:
+	case K_MLDM:
+	case K_MPUSH:
+		emitMemory(c, step);
+		break;
+	case K_CALLC:
+	case K_RETC: {
+		// Taken: as CALL or RET (the stack's guard and access only then)
+		uint8_t* skip = NULL;
+		if (in->cond != 8) {
+			emitConditionBase(c, in->cond);
+			skip = in->cond & 8 ? aCbnz(e, 0, NULL) : aCbz(e, 0, NULL);
+		}
+		emitAddress(c, step);
+		if (in->kind == K_CALLC) {
+			aMovImm(e, 0, (in->address + in->length) & 0xffffff);
+			memStore(c, 0, 4);
+			emitExitAt(c, &step->after[1], step->before + step->clocks[1], false);
+		} else {
+			memLoad(c, 7, 4);
+			emitExitAs(c, &step->after[1], step->before + step->clocks[1], EXIT_JUMPED, 0);
+		}
+		if (!skip) {
+			return;
+		}
+		patchHere(e, skip);
+		break;
+	}
 	case K_JP:
 		emitExitAt(c, &step->after[1], step->before + step->clocks[1], false);
 		return;
-	case K_JR: {
+	case K_JR:
+	case K_JPC: {
 		if (in->cond == 0) {
 			break;
 		}
@@ -707,6 +1001,8 @@ bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* 
 	c->jit = jit;
 	c->block = block;
 	c->rfp = keyRfp(block->key);
+	c->steps = steps;
+	c->count = count;
 	c->e = (struct Emitter) { .start = jit->codeNext, .p = jit->codeNext, .end = jit->codeEnd };
 	c->cold = (struct Emitter) { .start = jit->coldNext, .p = jit->coldNext, .end = jit->coldEnd };
 	struct Emitter* e = &c->e;
@@ -720,7 +1016,12 @@ bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* 
 	for (int i = 0; i < c->guardCount; ++i) {
 		patchHere(e, c->guardSites[i]);
 		const struct Step* g = c->guardSteps[i];
-		emitExitAt(c, &g->at, g->before, true);
+		if (slowCapable(&g->in)) {
+			// (an operand outside the console's RAM: through the bus)
+			emitPrecise(c, g, true, false);
+		} else {
+			emitExitAt(c, &g->at, g->before, true);
+		}
 	}
 	c->guardCount = 0;
 	// Where the time runs out within the block, its careful copy (in cold code), as arqGB's: a check
@@ -737,6 +1038,7 @@ bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* 
 	for (int i = 0; i < count; ++i) {
 		const struct Step* st = &steps[i];
 		unsigned most = st->clocks[0] > st->clocks[1] ? st->clocks[0] : st->clocks[1];
+		c->careful[i] = c->e.p;
 		aDpImm(&c->e, A_ADDS_IMM, 16, R_CYC, st->before + most + st->extra + st->slack);
 		mids[i] = aBcond(&c->e, C_GT, NULL);
 		emitInst(c, st, i == count - 1, endStep);
@@ -745,17 +1047,32 @@ bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* 
 		const struct Step* st = &steps[i];
 		unsigned most = st->clocks[0] > st->clocks[1] ? st->clocks[0] : st->clocks[1];
 		patchHere(&c->e, mids[i]);
-		emitExitAs(c, &st->at, st->before, EXIT_CHECK, most + st->extra + st->slack);
+		if (st->pieceCount[0] == 0xff || st->pieceCount[1] == 0xff) {
+			emitExitAs(c, &st->at, st->before, EXIT_CHECK, most + st->extra + st->slack);
+			continue;
+		}
+		// An event falls in it: it, its steps one by one
+		emitPrecise(c, st, st->in.memSlow, endStep && i == count - 1);
 	}
 	for (int i = 0; i < c->guardCount; ++i) {
 		patchHere(&c->e, c->guardSites[i]);
 		const struct Step* g = c->guardSteps[i];
-		emitExitAt(c, &g->at, g->before, true);
+		if (slowCapable(&g->in)) {
+			// (an operand outside the console's RAM: through the bus)
+			emitPrecise(c, g, true, false);
+		} else {
+			emitExitAt(c, &g->at, g->before, true);
+		}
 	}
 	c->cold = c->e;
 	c->e = hot;
 	e = &c->e;
 	struct Emitter* k = &c->cold;
+	if (e->p <= e->end && k->p <= k->end) {
+		for (int i = 0; i < c->resumeCount; ++i) {
+			patchBranch(c->resumeSites[i], c->careful[c->resumeTo[i]]);
+		}
+	}
 	block->outCount = c->linkCount;
 	block->out = malloc((size_t) (c->linkCount ? c->linkCount : 1) * sizeof(*block->out));
 	for (int i = 0; i < c->linkCount; ++i) {
