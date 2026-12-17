@@ -21,7 +21,11 @@ static inline void cpuStep(unsigned clocks) {
 	if (ngp.pending >= ngp.pendingBound) {
 		ngpPeripheralsFlush();
 	}
-	ngpStep(clocks);
+	// (ngpStep, here so as not to be a call)
+	M.clock[NGP_CPU] += (uint64_t) clocks * ngp.scalar[NGP_CPU];
+	if (M.clock[NGP_CPU] > ngp.next) {
+		ngpCatchUp();
+	}
 }
 
 // memory.cpp
@@ -114,14 +118,27 @@ static inline void busWait(unsigned region) {
 	cpuStep(waits[M.bus[region].timing & 3]);
 }
 
+// The region the prefetch's last access looked up, which its next steps look up again (tlcsPrefetch_
+// asks its width, then its speed, then reads it). Nothing between them changes the chip selects.
+static uint32_t lastAddress = 0xffffffff;
+static unsigned lastRegion;
+
+static inline unsigned busRegion(uint32_t address) {
+	if (address != lastAddress) {
+		lastAddress = address;
+		lastRegion = busSelect(address);
+	}
+	return lastRegion;
+}
+
 static inline unsigned busWidth(uint32_t address) {
-	return M.bus[busSelect(address & 0xffffff)].width;
+	return M.bus[busRegion(address & 0xffffff)].width;
 }
 
 static inline unsigned busSpeed(unsigned size, uint32_t address) {
 	static const uint8_t waits[4] = { 2 + 2, 2 + 4, 2 + 2, 2 + 0 };
 	address &= 0xffffff;
-	struct NgpBus const* b = &M.bus[busSelect(address)];
+	struct NgpBus const* b = &M.bus[busRegion(address)];
 	unsigned const w = waits[b->timing & 3];
 	if (b->width == BYTE) {
 		return w * size;
@@ -138,7 +155,8 @@ static inline unsigned busSpeed(unsigned size, uint32_t address) {
 // Bus::read: on a byte-wide bus each byte is an access; on a word-wide one each aligned pair is
 static uint32_t busRead(unsigned size, uint32_t address) {
 	address &= 0xffffff;
-	unsigned const region = busSelect(address);
+	unsigned const region = busRegion(address);
+	lastAddress = 0xffffffff; // (an access may change them)
 	if (region == NGP_ARAM) {
 		ngpApuSettle(); // (before its MAR: the Z80 waits while it's there)
 	}
@@ -177,7 +195,8 @@ static uint32_t busRead(unsigned size, uint32_t address) {
 
 static void busWrite(unsigned size, uint32_t address, uint32_t data) {
 	address &= 0xffffff;
-	unsigned const region = busSelect(address);
+	unsigned const region = busRegion(address);
+	lastAddress = 0xffffffff; // (an access may change them)
 	if (region == NGP_ARAM) {
 		ngpApuSettle();
 	}
@@ -401,6 +420,7 @@ static void interruptPower(unsigned which, uint8_t vector) {
 // sound are ares's.
 
 void ngpSpinReset(void) {
+	lastAddress = 0xffffffff; // (the chip selects may be new)
 	ngpApuAheadReset();
 	ngp.pending = 0;
 	ngp.pendingBound = 0;

@@ -403,6 +403,8 @@ void ngpSpinZ80Head(void);       // the Z80 starting an instruction (ngpcpu.c)
 void ngpApuCatchUp(void);        // the Z80 caught up to the CPU, or run ahead of it (ngpapu.c)
 void ngpApuSettle(void);         // the Z80 as it would be had it kept in step with the CPU, before the CPU changes anything it sees
 void ngpApuAheadReset(void);
+void ngpApuAheadLog(uint16_t address); // the Z80 writing its RAM
+bool ngpZ80Direct(void);         // (ngpz80.c)
 void ngpSpinReset(void);    // the display's clock as ares's would be (its own runs ahead in a line's pixels)
 uint8_t ngpReadIO(uint8_t address);  // (ngpio.c)
 void ngpWriteIO(uint8_t address, uint8_t data);

@@ -318,7 +318,7 @@ static void ngpApuCommit(void);
 		break; \
 	}
 
-static void aheadLog(uint16_t address);
+#define aheadLog ngpApuAheadLog
 
 static uint8_t eventRead(uint16_t address) {
 	if (replaying()) {
@@ -428,6 +428,9 @@ static __attribute__((noinline, noreturn)) void apuLoop(void) {
 			ngp.m.z80 = APU.start;
 		} else {
 			ngpSpinZ80Head();
+			if (!stalled() && ngpZ80Direct()) {
+				continue;
+			}
 			APU.start = ngp.m.z80;
 			APU.running = 1;
 			APU.done = 0;
@@ -480,7 +483,7 @@ void ngpApuAheadReset(void) {
 	ngp.apuStopped = false;
 }
 
-static void aheadLog(uint16_t address) {
+void ngpApuAheadLog(uint16_t address) {
 	if (ahead.active && ahead.written[address] != ahead.generation) {
 		ahead.written[address] = ahead.generation;
 		ahead.address[ahead.logged] = address;

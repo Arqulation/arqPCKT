@@ -20,6 +20,7 @@ set(CORE_SOURCES
 	src/ngp/ngpcpu.c
 	src/ngp/ngpio.c
 	src/ngp/ngpapu.c
+	src/ngp/ngpz80.c
 	src/ngp/ngpkge.c
 	src/ngp/ngpcart.c
 )
