@@ -5,7 +5,7 @@
 1. The WonderSwan, WonderSwan Color and SwanCrystal, and the Pocket Challenge V2.
 2. The Neo Geo Pocket and Neo Geo Pocket Color.
 3. The Pokémon Mini, then the Game Master.
-4. Later: the Game.com.
+4. Then the Game.com.
 
 ## How it's written
 
@@ -16,7 +16,7 @@
   clocks and bus accesses.
 - **The Pokémon Mini, Game Master and Game.com** are written from their documents (Epson's S1C88 manual,
   NEC's µPD78C1x manual, Sharp's SM8521 datasheet where it can be found), with MAME read for behaviour
-  only. Emulators under licenses GPL-2.0-or-later can't take (GPL-3) are read for notes only, in our
+  only. No µPD78C11 or SM8521 document has been found, so those two follow MAME's behaviour. Emulators under licenses GPL-2.0-or-later can't take (GPL-3) are read for notes only, in our
   own words.
 - **No C++** anywhere in the build.
 - Manuals, datasheets and hardware tests come first; emulators are not evidence. Every disagreement
@@ -44,6 +44,8 @@
    PokeMini's `.eep` saves work too. Not yet: infrared, and hardware tests for docs/OPEN.md 72-81.
 7. The Game Master, then the Game.com. **The Game Master runs**: the uPD78C11 (written from MAME's behaviour,
    its opcode map recoded by tools/upd7810tab.py), the two SED1520s, the speaker on the timer's flip-flop.
-   Every game in MAME's list runs with picture and sound; run-ahead and states repeat. Not yet: the
-   Game.com.
+   Every game in MAME's list runs with picture and sound; run-ahead and states repeat. **The Game.com
+   runs**: the SM8500 core and the SM8521's banks, LCD, DMA, timers, clock and sound (from MAME's
+   behaviour; no SM8521 datasheet has been found), the keys and the touch screen. The kernel's menu
+   starts every game in MAME's list, with picture and sound; run-ahead and states repeat.
 8. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.

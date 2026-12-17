@@ -8,10 +8,10 @@
 #include <stdint.h>
 
 // arqPCKT's machines: the small handhelds, one at a time, picked by the game's file. Each system is
-// ported to C from ares (the WonderSwans and Neo Geo Pockets) or written from its documents (the rest);
-// until its port lands, a system loads its game and BIOS and shows a black screen. The WonderSwans' port
-// is src/ws, the Neo Geo Pockets' src/ngp; the Pokemon mini, written from its documents, src/pokemini, and
-// the Game Master src/gmaster.
+// ported to C from ares (the WonderSwans and Neo Geo Pockets), written from its documents (the Pokemon
+// mini) or from MAME's behaviour where none are to be found (the Game Master and Game.com). The
+// WonderSwans' port is src/ws, the Neo Geo Pockets' src/ngp, the Pokemon mini src/pokemini, the Game
+// Master src/gmaster and the Game.com src/gamecom.
 
 enum PcktSystem {
 	PCKT_WONDERSWAN,
@@ -70,6 +70,10 @@ enum {
 	PCKT_PM_SHAKE = 1 << 8, // the shock sensor: the console shaken
 	PCKT_GM_RIGHT = 1 << 0, PCKT_GM_LEFT = 1 << 1, PCKT_GM_DOWN = 1 << 2, PCKT_GM_UP = 1 << 3,
 	PCKT_GM_B = 1 << 4, PCKT_GM_A = 1 << 5, PCKT_GM_SELECT = 1 << 6, PCKT_GM_START = 1 << 7,
+	PCKT_GC_UP = 1 << 0, PCKT_GC_DOWN = 1 << 1, PCKT_GC_LEFT = 1 << 2, PCKT_GC_RIGHT = 1 << 3,
+	PCKT_GC_MENU = 1 << 4, PCKT_GC_PAUSE = 1 << 5, PCKT_GC_SOUND = 1 << 6, PCKT_GC_A = 1 << 7,
+	PCKT_GC_B = 1 << 8, PCKT_GC_C = 1 << 9, PCKT_GC_D = 1 << 10, PCKT_GC_POWER = 1 << 11,
+	PCKT_GC_STYLUS = 1 << 12, // the Game.com's touch screen pressed at Pckt.stylusX, stylusY
 };
 
 // The palettes for black-and-white screens: greys, then tinted as some players like them
@@ -91,8 +95,10 @@ struct Pckt {
 	size_t romSize;
 	uint8_t* bios[2];
 	size_t biosSize[2];
-	// The buttons held, for the next frame (the bits above)
+	// The buttons held, for the next frame (the bits above), and where the stylus touches (a Game.com's
+	// screen, in its pixels)
 	uint16_t buttons;
+	uint16_t stylusX, stylusY;
 	// The last frame: width by height of the system's screen, 0RGB8888, a row each width pixels. A frame
 	// that ended early (a WonderSwan Color's game turning it off) leaves the last one.
 	uint32_t picture[PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT];
@@ -106,7 +112,7 @@ struct Pckt {
 	// Each frame shown as drawn, without the LCD's slow response that blends each frame into the last and
 	// turns flickering pixels grey; the frontend's choice
 	bool rawFrames;
-	// The colours a black-and-white screen is shown in (the WonderSwan's, Neo Geo Pocket's and Pokemon mini's);
+	// The colours a black-and-white screen is shown in (all but the colour consoles');
 	// the frontend's choice
 	enum PcktPalette palette;
 	// The last frame as drawn, which the LCD's slow response blends the next into (in a state, so run-ahead

@@ -29,6 +29,7 @@ set(CORE_SOURCES
 	src/ngp/a64/backend.c
 	src/pokemini/pm.c
 	src/pokemini/pmprc.c
+	src/gamecom/gc.c
 	src/gmaster/gm.c
 )
 

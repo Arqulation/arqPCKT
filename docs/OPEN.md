@@ -535,3 +535,20 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
     makes the low nibble wrap to its own value; the counter's overflow flag is one register, where MAME sets
     one and tests another. No game seen depends on either.
 89. **The speaker** is averaged over each sample and passed through a DC blocker; its loudness is ours.
+
+## The Game.com (`src/gamecom`)
+
+90. **Everything is MAME's behaviour.** No manual for the SM8500 core or datasheet for the SM8521 has been
+    found: the instructions, their timings, the registers, the DMA, the timers and the sound are as MAME's
+    driver has them, MAME's own guesses included (its notes say the system may run slower than a real one,
+    and that a timer that sets the DAC's pitch also runs some games' countdowns twice as fast). A hardware
+    test would settle each.
+91. **The overflow flag** of ADC, ADDW, ADCW, INC, DEC, INCW and DECW is the arithmetic one (a signed result
+    out of range). MAME's formulas set it for other results. No game seen depends on it.
+92. **DMA** runs at once, while the CPU waits in HALT, as in MAME; the real one takes time.
+93. **The picture** is drawn whole at each vertical blank (MAME draws a column at a time), in five greys from
+    MAME's palette; the Black-and-White Palette tints them like the other screens.
+94. **Sound**: the two wavetable generators and the DAC, mixed as MAME mixes them, then through a DC blocker.
+    The third generator (noise) isn't modelled, as in MAME.
+95. **The touch screen** is a 13 by 10 grid of 16-pixel cells, as MAME's layout lays it out.
+96. **The second cartridge slot** is always empty.

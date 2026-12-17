@@ -506,6 +506,22 @@ static const struct Button gameMasterButtons[] = {
 	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_GM_SELECT, "Select" },
 };
 
+// The Game.com's: its four buttons in a row, Menu, Pause and Sound; the touch screen is the pointer (a touch
+// or the mouse)
+static const struct Button gamecomButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PCKT_GC_UP, "Up" },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, PCKT_GC_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, PCKT_GC_LEFT, "Left" },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, PCKT_GC_RIGHT, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, PCKT_GC_A, "A" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_GC_B, "B" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_GC_C, "C" },
+	{ RETRO_DEVICE_ID_JOYPAD_X, PCKT_GC_D, "D" },
+	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_GC_MENU, "Menu" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, PCKT_GC_PAUSE, "Pause" },
+	{ RETRO_DEVICE_ID_JOYPAD_L, PCKT_GC_SOUND, "Sound" },
+};
+
 static const struct Button* buttons;
 static size_t buttonCount;
 
@@ -527,6 +543,9 @@ static void setButtons(enum PcktSystem system) {
 	} else if (system == PCKT_GAME_MASTER) {
 		buttons = gameMasterButtons;
 		buttonCount = sizeof gameMasterButtons / sizeof *gameMasterButtons;
+	} else if (system == PCKT_GAMECOM) {
+		buttons = gamecomButtons;
+		buttonCount = sizeof gamecomButtons / sizeof *gamecomButtons;
 	}
 	struct retro_input_descriptor descriptors[16];
 	size_t n = 0;
@@ -558,6 +577,17 @@ void retro_run(void) {
 	for (size_t i = 0; i < buttonCount; i++) {
 		if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id)) {
 			held |= buttons[i].bit;
+		}
+	}
+	if (pckt.system == PCKT_GAMECOM && input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) {
+		// The pointer's -0x7fff to 0x7fff across the picture, to its pixels
+		int const x = input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X);
+		int const y = input_state_cb(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y);
+		const struct PcktSystemInfo* const info = pcktSystemInfo(pckt.system);
+		if (x > -0x8000 && y > -0x8000) {
+			held |= PCKT_GC_STYLUS;
+			pckt.stylusX = (uint16_t) ((x + 0x7fff) * (int) info->width / 0xfffe);
+			pckt.stylusY = (uint16_t) ((y + 0x7fff) * (int) info->height / 0xfffe);
 		}
 	}
 	pckt.buttons = held;

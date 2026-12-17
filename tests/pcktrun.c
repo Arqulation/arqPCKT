@@ -8,7 +8,8 @@
 // names a folder holding the system's BIOS files under MAME's names (ngp_bios.ngp, ngpcbios.rom,
 // bios.min, d78c11agf_e19.u1, internal.bin and external.bin): copies, never a folder with saves in it.
 // PCKT_INPUT holds buttons as "first-last:bits,..." (frames, and pckt.h's bits in hex), and
-// "every N held:bits" presses those bits for "held" frames in each N.
+// "every N held:bits" presses those bits for "held" frames in each N. PCKT_STYLUS holds "x,y": where a
+// Game.com's stylus touches when its bit is pressed.
 #include "pckt.h"
 
 #include <stdio.h>
@@ -70,6 +71,12 @@ int main(int argc, char** argv) {
 	unsigned long const frames = strtoul(argv[2], NULL, 10);
 	uLong sound = crc32(0, Z_NULL, 0);
 	const char* const input = getenv("PCKT_INPUT");
+	const char* const stylus = getenv("PCKT_STYLUS");
+	unsigned stylusX = 0, stylusY = 0;
+	if (stylus && sscanf(stylus, "%u,%u", &stylusX, &stylusY) == 2) {
+		pckt.stylusX = (uint16_t) stylusX;
+		pckt.stylusY = (uint16_t) stylusY;
+	}
 	for (unsigned long f = 0; f < frames; f++) {
 		pckt.buttons = 0;
 		for (const char* at = input; at && *at;) {
