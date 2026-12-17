@@ -257,22 +257,28 @@ static void planeLine(unsigned n, unsigned x, unsigned end, uint8_t y, uint16_t*
 	unsigned const mode = K.colorMode;
 	unsigned const base = mode == 0 ? (n ? 0x80 : 0x40) : (n ? 0xe0 : 0xd0);
 	uint8_t const hscroll = K.plane[n].hscroll;
+	// Each tile's colours, by its palette (or in the colour mode 0, its code's low 4 bits)
+	bool const byCode = k2 && mode == 0;
+	uint16_t luts[16][4];
+	for (unsigned key = 0; key < (byCode ? 16u : 2u); key++) {
+		uint8_t const* palette = &palettes[(key & 1) * 4];
+		luts[key][0] = NONE;
+		for (unsigned i = 1; i < 4; i++) {
+			if (!k2) {
+				luts[key][i] = palette[i];
+			} else if (mode == 0) {
+				luts[key][i] = K.colors[base + ((key * 4u + i) & 63)];
+			} else {
+				luts[key][i] = K.colors[base + ((key * 8u + palette[i]) & 63)];
+			}
+		}
+	}
 	int sx = (int) x - (int) ((x + hscroll) & 7); // the screen pixel where its first tile starts
 	for (; sx < (int) end; sx += 8) {
 		uint8_t const px = (uint8_t) (sx + hscroll);
 		struct NgpAttribute const* a = &row[px >> 3];
 		uint8_t const* pixels = K.characters[a->character][a->vflip ? (py & 7) ^ 7 : py & 7];
-		uint16_t lut[4] = { NONE, 0, 0, 0 };
-		uint8_t const* palette = &palettes[a->palette * 4];
-		for (unsigned i = 1; i < 4; i++) {
-			if (!k2) {
-				lut[i] = palette[i];
-			} else if (mode == 0) {
-				lut[i] = K.colors[base + ((a->code * 4u + i) & 63)];
-			} else {
-				lut[i] = K.colors[base + ((a->palette * 8u + palette[i]) & 63)];
-			}
-		}
+		uint16_t const* const lut = luts[byCode ? a->code & 15 : a->palette & 1];
 		uint16_t* o = out + sx;
 		if (a->hflip) {
 			for (unsigned i = 0; i < 8; i++) o[i] = lut[pixels[i ^ 7]];
