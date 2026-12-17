@@ -326,8 +326,10 @@ struct Ngp {
 	} spinZ80;
 	uint64_t z80Changes;    // the same for what the Z80's loop depends on (its RAM, port, lines, its writes)
 	uint64_t spinSkips;     // iterations skipped (a check build counts them)
-	uint64_t spinTarget;    // the CPU's clock a skip is going to, while the Z80 is run up to it
-	bool spinProbe, spinStop; // the Z80 run so; it stopped before something the CPU would see
+	// The Z80 run ahead of the CPU (ngpapu.c): up to apuTarget, its own loop taken in whole times round,
+	// stopping (apuStopped) before anything the CPU would see while past apuRealCpu, the CPU's clock
+	uint64_t apuTarget, apuRealCpu;
+	bool apuAhead, apuStopped;
 	// A check build's hook: each sample of ares's stream (192 kHz, after its filter) as it is made
 	void (*streamHook)(double left, double right);
 };
@@ -398,6 +400,9 @@ uint64_t ngpKgeClock(void);
 void ngpPeripheralsFlush(void); // the clocks pending counted (ngpio.c)
 uint32_t ngpClocksToEvent(void); // the CPU chip's clocks before a timer, the RTC, the watchdog or the A/D converter could change anything (ngpio.c)
 void ngpSpinZ80Head(void);       // the Z80 starting an instruction (ngpcpu.c)
+void ngpApuCatchUp(void);        // the Z80 caught up to the CPU, or run ahead of it (ngpapu.c)
+void ngpApuSettle(void);         // the Z80 as it would be had it kept in step with the CPU, before the CPU changes anything it sees
+void ngpApuAheadReset(void);
 void ngpSpinReset(void);    // the display's clock as ares's would be (its own runs ahead in a line's pixels)
 uint8_t ngpReadIO(uint8_t address);  // (ngpio.c)
 void ngpWriteIO(uint8_t address, uint8_t data);

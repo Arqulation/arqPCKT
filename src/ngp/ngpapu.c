@@ -6,6 +6,7 @@
 #include "ngp.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -299,6 +300,26 @@ static inline bool stalled(void) {
 	return mar >= 0x7000 && mar <= 0x7fff;
 }
 
+// Run ahead of the CPU (ngpApuCatchUp, spin skipping), the Z80 stops before anything the CPU would see
+// while it is past the CPU's clock, and goes on with it once the CPU has passed (all before is then
+// final: ngpApuCommit)
+static void ngpApuCommit(void);
+#define STOP() \
+	switch (APU.stage) { \
+	case 0: \
+		if (ngp.apuAhead && CLOCK[NGP_APU] > ngp.apuRealCpu) { \
+			ngp.apuStopped = true; \
+			yield(3, NGP_CPU); \
+		} \
+		break; \
+	case 3: \
+		ngp.apuStopped = false; \
+		ngpApuCommit(); \
+		break; \
+	}
+
+static void aheadLog(uint16_t address);
+
 static uint8_t eventRead(uint16_t address) {
 	if (replaying()) {
 		APU.at++;
@@ -334,26 +355,21 @@ static void eventWrite(uint16_t address, uint8_t data) {
 				STEP(stalledClocks(), 1);
 			}
 		}
+		aheadLog(address);
 		APU.ram[address] = data;
 	} else if (address == 0x4000) {
+		STOP();
 		ngpPsgCatchUp(CLOCK[NGP_APU]);
 		ngpPsgWriteRight(data);
 	} else if (address == 0x4001) {
+		STOP();
 		ngpPsgCatchUp(CLOCK[NGP_APU]);
 		ngpPsgWriteLeft(data);
 	} else if (address == 0x8000) {
+		STOP();
 		APU.portData = data;
 	} else if (address == 0xc000) {
-		switch (APU.stage) {
-		case 0:
-			if (ngp.spinProbe) {
-				ngp.spinStop = true;
-				yield(3, NGP_CPU);
-			}
-			/* fall through */
-		case 3:
-			break;
-		}
+		STOP();
 		ngpInterruptRaise(NGP_INT5);
 	}
 	finish();
@@ -367,16 +383,7 @@ static void eventOut(uint16_t address) {
 	}
 	ngp.z80Changes++;
 	if ((address & 0xff) == 0xff) {
-		switch (APU.stage) {
-		case 0:
-			if (ngp.spinProbe) {
-				ngp.spinStop = true;
-				yield(3, NGP_CPU);
-			}
-			/* fall through */
-		case 3:
-			break;
-		}
+		STOP();
 		APU.irqLine = 0;
 		ngpInterruptLower(NGP_INT5);
 	}
@@ -440,6 +447,113 @@ void ngpApuRun(void) {
 		apuLoop();
 	}
 	ngp.apuActive = false;
+}
+
+// ---- not ares's: the Z80 run ahead of the CPU
+//
+// In ares the Z80 keeps in step with the CPU: it runs until its clock passes the CPU's, every time the
+// CPU's passes its. Here, at such a time, it may instead run on up to a window ahead, saved as it was
+// first. It stops before anything the CPU would see (STOP: its interrupt, its port, the sound chip) and
+// goes on once the CPU has passed; what the CPU does to what the Z80 sees (its RAM, its ports and power,
+// the timer that interrupts it: ngpApuSettle's callers) puts it back as saved, its RAM through a log of
+// what it wrote, and runs it in step to the CPU's clock first. Either way it does what it would have.
+
+#ifndef AHEAD_WINDOW
+#define AHEAD_WINDOW 2048u // the CPU chip's clocks
+#endif
+
+static struct {
+	bool active;
+	uint64_t clock, z80Changes;
+	struct Z80 z80;
+	uint8_t apu[sizeof ngp.m.apu - offsetof(__typeof__(ngp.m.apu), nmiLine)];
+	__typeof__(ngp.spinZ80) spin;
+	uint32_t generation, logged;
+	uint32_t written[4096]; // the generation each byte was last logged in
+	uint16_t address[4096];
+	uint8_t data[4096];
+} ahead;
+
+void ngpApuAheadReset(void) {
+	ahead.active = false;
+	ngp.apuAhead = false;
+	ngp.apuStopped = false;
+}
+
+static void aheadLog(uint16_t address) {
+	if (ahead.active && ahead.written[address] != ahead.generation) {
+		ahead.written[address] = ahead.generation;
+		ahead.address[ahead.logged] = address;
+		ahead.data[ahead.logged++] = APU.ram[address];
+	}
+}
+
+// What it has done is final: the CPU has passed it, or it was stopped until the CPU had
+static void ngpApuCommit(void) {
+	ahead.active = false;
+}
+
+void ngpApuSettle(void) {
+	if (!ahead.active) {
+		return;
+	}
+	ahead.active = false;
+	if (CLOCK[NGP_APU] <= CLOCK[NGP_CPU] && !ngp.apuStopped) {
+		return;
+	}
+	for (uint32_t n = ahead.logged; n--;) {
+		APU.ram[ahead.address[n]] = ahead.data[n];
+	}
+	memcpy(&APU.nmiLine, ahead.apu, sizeof ahead.apu);
+	ngp.m.z80 = ahead.z80;
+	CLOCK[NGP_APU] = ahead.clock;
+	ngp.z80Changes = ahead.z80Changes;
+	ngp.spinZ80 = ahead.spin;
+	ngp.apuStopped = false;
+	while (CLOCK[NGP_APU] < CLOCK[NGP_CPU]) {
+		ngpApuRun();
+	}
+	ngpUpdateNext();
+}
+
+// The CPU's clock has passed the Z80's (ngpCatchUp)
+void ngpApuCatchUp(void) {
+	uint64_t const cpu = CLOCK[NGP_CPU];
+	if (CLOCK[NGP_APU] >= cpu) {
+		return;
+	}
+	ahead.active = false; // (the CPU has passed all it did)
+	// Ahead, by the window, short of a margin before the timers' next event (which may raise its
+	// interrupt: then it would be put back)
+	uint32_t const margin = 512u << (ngp.m.clockRate & 7);
+	uint32_t const toEvent = ngp.pendingBound > ngp.pending ? ngp.pendingBound - ngp.pending : 0;
+	uint32_t clocks = toEvent > margin ? toEvent - margin : 0;
+	clocks = clocks < AHEAD_WINDOW ? clocks : AHEAD_WINDOW;
+	uint32_t const mar = ngpCpuMar();
+	if (ngp.apuStopped || !clocks || (mar >= 0x7000 && mar <= 0x7fff)) {
+		while (CLOCK[NGP_APU] < cpu) {
+			ngpApuRun();
+		}
+		return;
+	}
+	ahead.active = true;
+	ahead.generation++;
+	ahead.logged = 0;
+	ahead.clock = CLOCK[NGP_APU];
+	ahead.z80Changes = ngp.z80Changes;
+	ahead.z80 = ngp.m.z80;
+	memcpy(ahead.apu, &APU.nmiLine, sizeof ahead.apu);
+	ahead.spin = ngp.spinZ80;
+	uint64_t const target = cpu + (uint64_t) clocks * ngp.scalar[NGP_CPU];
+	ngp.apuRealCpu = cpu;
+	ngp.apuTarget = target;
+	CLOCK[NGP_CPU] = target;
+	ngp.apuAhead = true;
+	while (CLOCK[NGP_APU] < target && !ngp.apuStopped) {
+		ngpApuRun();
+	}
+	ngp.apuAhead = false;
+	CLOCK[NGP_CPU] = cpu;
 }
 
 // APU::power and APU::enable (port 0xb9): ares's enable destroys the Z80's thread and makes it again, at

@@ -138,8 +138,11 @@ static inline unsigned busSpeed(unsigned size, uint32_t address) {
 // Bus::read: on a byte-wide bus each byte is an access; on a word-wide one each aligned pair is
 static uint32_t busRead(unsigned size, uint32_t address) {
 	address &= 0xffffff;
-	M.cpu.mar = address;
 	unsigned const region = busSelect(address);
+	if (region == NGP_ARAM) {
+		ngpApuSettle(); // (before its MAR: the Z80 waits while it's there)
+	}
+	M.cpu.mar = address;
 	uint32_t data = 0;
 	if (M.bus[region].width == BYTE) {
 		for (unsigned n = 0; n < size; n++) {
@@ -174,9 +177,12 @@ static uint32_t busRead(unsigned size, uint32_t address) {
 
 static void busWrite(unsigned size, uint32_t address, uint32_t data) {
 	address &= 0xffffff;
+	unsigned const region = busSelect(address);
+	if (region == NGP_ARAM) {
+		ngpApuSettle();
+	}
 	M.cpu.mar = address;
 	M.cpu.mdr = (uint16_t) data;
-	unsigned const region = busSelect(address);
 	if (M.bus[region].width == BYTE) {
 		for (unsigned n = 0; n < size; n++) {
 			busWait(region);
@@ -395,6 +401,7 @@ static void interruptPower(unsigned which, uint8_t vector) {
 // sound are ares's.
 
 void ngpSpinReset(void) {
+	ngpApuAheadReset();
 	ngp.pending = 0;
 	ngp.pendingBound = 0;
 	memset(&ngp.spinCpu, 0, sizeof ngp.spinCpu);
@@ -436,8 +443,8 @@ void ngpSpinZ80Head(void) {
 		z->clock = M.clock[NGP_APU];
 		z->r = r;
 		z->since = 0;
-		if (ngp.spinProbe && z->confirmed && M.clock[NGP_APU] < ngp.spinTarget) {
-			uint64_t const times = (ngp.spinTarget - M.clock[NGP_APU] - 1) / z->period;
+		if (ngp.apuAhead && z->confirmed && M.clock[NGP_APU] < ngp.apuTarget) {
+			uint64_t const times = (ngp.apuTarget - M.clock[NGP_APU] - 1) / z->period;
 			if (times) {
 				uint8_t const step = (uint8_t) ((times % 128) * z->rStep);
 				M.clock[NGP_APU] += times * z->period;
@@ -485,19 +492,21 @@ static bool spinJump(void) {
 	}
 	uint64_t const span = (uint64_t) c->period * scalar;
 	uint64_t const target = cpu + times * span;
-	if (M.clock[NGP_APU] < target) {
+	if (!ngp.apuStopped && M.clock[NGP_APU] < target) {
+		ngp.apuRealCpu = cpu;
+		ngp.apuTarget = target;
 		M.clock[NGP_CPU] = target;
-		ngp.spinTarget = target;
-		ngp.spinProbe = true;
-		ngp.spinStop = false;
-		while (M.clock[NGP_APU] < target && !ngp.spinStop) {
+		ngp.apuAhead = true;
+		while (M.clock[NGP_APU] < target && !ngp.apuStopped) {
 			ngpApuRun();
 		}
-		ngp.spinProbe = false;
+		ngp.apuAhead = false;
 		M.clock[NGP_CPU] = cpu;
-		if (ngp.spinStop) {
-			times = (M.clock[NGP_APU] - cpu) / span;
-		}
+	}
+	if (ngp.apuStopped) {
+		// (it does that once the CPU has passed its clock: the times round that end by then)
+		uint64_t const before = (M.clock[NGP_APU] - cpu) / span;
+		times = before < times ? before : times;
 	}
 	ngpUpdateNext();
 	if (!times) {

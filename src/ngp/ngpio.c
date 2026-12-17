@@ -39,6 +39,7 @@ static void setTo3(bool value) {
 	}
 	M.to3 = value;
 	if (value) {
+		ngpApuSettle();
 		M.apu.irqLine = 1;
 		ngp.z80Changes++;
 	}
@@ -1440,6 +1441,7 @@ uint8_t ngpReadIO(uint8_t address) {
 }
 
 void ngpWriteIO(uint8_t address, uint8_t data) {
+	ngpApuSettle(); // (the Z80's ports, power and lines, and the timers that raise its interrupt, are here)
 	ngpPeripheralsFlush();
 	writeIO(address, data);
 	ngp.pendingBound = ngpClocksToEvent();

@@ -87,7 +87,7 @@ void ngpCatchUp(void) {
 	if (kgeFirst) {
 		while (M.clock[NGP_KGE] < M.clock[NGP_CPU]) ngpKgeRun();
 	}
-	while (M.clock[NGP_APU] < M.clock[NGP_CPU]) ngpApuRun();
+	ngpApuCatchUp();
 	if (!kgeFirst) {
 		while (M.clock[NGP_KGE] < M.clock[NGP_CPU]) ngpKgeRun();
 	}
@@ -113,6 +113,7 @@ void ngpRunFrame(uint16_t buttons) {
 	while (!ngp.runEnd) {
 		ngpCpuRun();
 	}
+	ngpApuSettle(); // (a state has the Z80 as ares's)
 	ngpPeripheralsFlush();
 	ngpPsgCatchUp(M.clock[NGP_CPU]);
 	reduce();
