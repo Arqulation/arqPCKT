@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pckt.h"
+#include "ngp/jit.h"
 #include "ngp/ngp.h"
 #include "pokemini/pm.h"
 #include "ws/ws.h"
@@ -90,6 +91,14 @@ static uint8_t* copy(const uint8_t* data, size_t size) {
 		memcpy(c, data, size);
 	}
 	return c;
+}
+
+bool pcktHasRecompiler(enum PcktSystem system) {
+	return NGP_JIT_BACKEND && isNeoGeoPocket(system);
+}
+
+void pcktSetRecompiler(bool on) {
+	ngpJitWanted(on);
 }
 
 bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t romSize,

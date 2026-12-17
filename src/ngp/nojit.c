@@ -7,6 +7,10 @@
 // The recompiler's entry points on a host it has no backend for: the interpreter runs.
 #if !NGP_JIT_BACKEND
 
+void ngpJitWanted(bool on) {
+	(void) on;
+}
+
 bool ngpJitInit(void) {
 	return false;
 }

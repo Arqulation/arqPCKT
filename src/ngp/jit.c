@@ -14,16 +14,23 @@
 #define M (ngp.m)
 
 // The recompiler's run loop, blocks and links, laid out as arqGB's jit.c (and arqGBA's). Environment
-// variables, as arqGB's ARQ_GB_*: ARQ_PCKT_JIT (1: compiled code runs the CPU), ARQ_PCKT_JIT_STATS
+// variables, as arqGB's ARQ_GB_*: ARQ_PCKT_JIT (1: compiled code runs the CPU, 0: the interpreter, whatever
+// ngpJitWanted says), ARQ_PCKT_JIT_STATS
 // (counts at the end), ARQ_PCKT_JIT_CHECK (each block run unlinked, then again on the interpreter from
 // the same state, and the two compared).
 
 static struct Jit* jitState;
 
 static struct {
-	bool on, stats, check;
+	bool on, set, stats, check;
 	bool read;
 } debug;
+
+static bool wanted = true;
+
+void ngpJitWanted(bool on) {
+	wanted = on;
+}
 
 static void readDebugSettings(void) {
 	if (debug.read) {
@@ -31,7 +38,8 @@ static void readDebugSettings(void) {
 	}
 	debug.read = true;
 	const char* on = getenv("ARQ_PCKT_JIT");
-	debug.on = on && *on && *on != '0';
+	debug.set = on && *on;
+	debug.on = debug.set && *on != '0';
 	debug.stats = getenv("ARQ_PCKT_JIT_STATS") != NULL;
 	debug.check = getenv("ARQ_PCKT_JIT_CHECK") != NULL;
 }
@@ -754,7 +762,8 @@ static void statsAtExit(void) {
 
 bool ngpJitInit(void) {
 	readDebugSettings();
-	if (!debug.on) {
+	if (!(debug.set ? debug.on : wanted)) {
+		ngpJitDeinit();
 		return false;
 	}
 	if (jitState) {

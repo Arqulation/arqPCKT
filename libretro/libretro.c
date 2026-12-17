@@ -33,10 +33,16 @@ static bool loaded;
 // Keys and values match saved configurations; labels are what the menu shows. The sections and their
 // order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator.
 static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_pckt_cpu_core", "CPU Emulation", NULL,
+		"Recompiler: fastest. Interpreter: runs the game one instruction at a time, with the same timing and "
+		"results and no generated code; slower, for systems that don't allow generated code. Applies on "
+		"Restart.",
+		NULL, "system", { { "recompiler", "Recompiler" }, { "interpreter", "Interpreter" }, { NULL, NULL } },
+		"recompiler" },
 	{ "arq_pckt_console_memory", "Console Memory", NULL,
 		"Kept: a Neo Geo Pocket remembers its settings and clock from one game to the next, and a Pokemon "
-		"mini its clock, as their batteries keep them. Cleared: each start and reset is a console whose battery ran out, so its BIOS asks for "
-		"the language and the time again, and what the console kept is cleared too.",
+		"mini its clock, as their batteries keep them. Cleared: each start and reset is a console whose "
+		"battery ran out, so it asks for the language and the time again.",
 		NULL, "system", { { "Kept", NULL }, { "Cleared", "Cleared at Each Start" }, { NULL, NULL } }, "Kept" },
 	{ "arq_pckt_lcd_ghosting", "LCD Ghosting", NULL,
 		"On: a Pokemon mini's slow LCD blends each frame into the last, so the greys games make by flickering "
@@ -55,7 +61,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 };
 
 static struct retro_core_option_v2_category categories[] = {
-	{ "system", "System", "The console's own memory." },
+	{ "system", "System", "The CPU and the console's own memory." },
 	{ "video", "Video", "How the screen is shown." },
 	{ "input", "Input", "The controller." },
 	{ "media", "Media and Saves", "Where saves are kept." },
@@ -340,6 +346,27 @@ static void consoleWrite(void) {
 	pcktConsoleSave(&pckt, data);
 	writeWhole(consolePath, data, size);
 	free(data);
+}
+
+// The options shown: those for the system the game is for
+static void showOptions(void) {
+	enum PcktSystem const system = pckt.system;
+	bool const pokemonMini = system == PCKT_POKEMON_MINI;
+	bool const neoGeoPocket = system == PCKT_NEOGEO_POCKET || system == PCKT_NEOGEO_POCKET_COLOR;
+	const struct {
+		const char* key;
+		bool shown;
+	} shown[] = {
+		{ "arq_pckt_cpu_core", pcktHasRecompiler(system) },
+		{ "arq_pckt_console_memory", neoGeoPocket || pokemonMini },
+		{ "arq_pckt_lcd_ghosting", pokemonMini },
+		{ "arq_pckt_rumble", pokemonMini },
+		{ "arq_pckt_eeprom", pokemonMini },
+	};
+	for (size_t i = 0; i < sizeof shown / sizeof *shown; i++) {
+		struct retro_core_option_display display = { shown[i].key, shown[i].shown };
+		environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &display);
+	}
 }
 
 // The options that can change while a game runs
@@ -655,6 +682,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 			return false;
 		}
 	}
+	pcktSetRecompiler(!optionIs(environ_cb, "arq_pckt_cpu_core", "interpreter"));
 	bool const ok = pcktLoad(&pckt, system, data, size, (const uint8_t* const*) bios, biosSize);
 	free(bios[0]);
 	free(bios[1]);
@@ -673,6 +701,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	consoleOpen();
 	readOptions();
+	showOptions();
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble)) {
 		rumble.set_rumble_state = NULL;
 	}

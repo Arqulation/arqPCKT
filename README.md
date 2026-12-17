@@ -34,6 +34,12 @@ A BIOS file is found by its size and CRC, so in a .zip it may have any name (MAM
 inside `.zip` and `.7z` archives open too. A WonderSwan game starts at once, from what the console's
 boot ROM leaves when it hands over; no boot ROM is needed.
 
+## Options
+
+The menu shows only the options for the system being played. On 64-bit ARM the Neo Geo Pockets' CPU
+runs on a recompiler (System > CPU Emulation; Interpreter gives the same timing and results, slower).
+Save states and run-ahead work on every system.
+
 ## Controls
 
 The buttons are laid out on a RetroPad as ares's own frontend lays them out, with the WonderSwan's

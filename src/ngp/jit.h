@@ -16,6 +16,9 @@
 #define NGP_JIT_BACKEND 0
 #endif
 
+// Whether the recompiler runs the CPU from the next ngpJitInit (the frontend's CPU Emulation; on unless
+// told otherwise). ARQ_PCKT_JIT, when set, decides instead.
+void ngpJitWanted(bool on);
 // Sets the recompiler up (false where there is none, or it couldn't be), and puts it away
 bool ngpJitInit(void);
 void ngpJitDeinit(void);

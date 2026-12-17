@@ -107,6 +107,11 @@ struct Pckt {
 	bool clockCaughtUp;
 };
 
+// Whether a system's CPU has a recompiler on this host (the Neo Geo Pockets' on 64-bit ARM), and whether it
+// runs the CPU from the next pcktLoad (else the interpreter does, with the same timing and results)
+bool pcktHasRecompiler(enum PcktSystem system);
+void pcktSetRecompiler(bool on);
+
 // The game and the system's BIOS files (bios[i] NULL where the system needs none) are copied. False if
 // any is missing or the wrong size.
 bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t romSize,
