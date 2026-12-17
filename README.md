@@ -5,7 +5,7 @@ WonderSwan, WonderSwan Color and SwanCrystal, the Pocket Challenge V2, the Neo G
 Pocket Color, the Pokémon Mini, the Game Master and the Game.com.
 
 The WonderSwans and Neo Geo Pockets play, ported from ares, and the Pokémon Mini, written from its
-documents. The Game Master and Game.com are being written. Where the port does what ares doesn't, it is listed in docs/OPEN.md.
+documents, as is the Game Master. The Game.com is being written. Where the port does what ares doesn't, it is listed in docs/OPEN.md.
 
 ## Legal
 
@@ -68,6 +68,12 @@ Sound button, which ares leaves off, on Select:
 | C | R |
 | Power | Select |
 | Shake (the shock sensor) | L |
+
+| Game Master | RetroPad |
+| --- | --- |
+| D-pad | D-pad |
+| A, B | A, B |
+| Start, Select | Start, Select |
 
 The Pokémon Mini's rumble runs the controller's (Input > Rumble), and its slow LCD blends flickering
 pixels into greys (Video > LCD Ghosting; Off shows each frame as drawn). A save PokeMini wrote,

@@ -495,6 +495,17 @@ static const struct Button pokemonMiniButtons[] = {
 	{ RETRO_DEVICE_ID_JOYPAD_L, PCKT_PM_SHAKE, "Shake" },
 };
 
+static const struct Button gameMasterButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PCKT_GM_UP, "Up" },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, PCKT_GM_DOWN, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, PCKT_GM_LEFT, "Left" },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, PCKT_GM_RIGHT, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_GM_B, "B" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_GM_A, "A" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, PCKT_GM_START, "Start" },
+	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_GM_SELECT, "Select" },
+};
+
 static const struct Button* buttons;
 static size_t buttonCount;
 
@@ -513,6 +524,9 @@ static void setButtons(enum PcktSystem system) {
 	} else if (system == PCKT_POKEMON_MINI) {
 		buttons = pokemonMiniButtons;
 		buttonCount = sizeof pokemonMiniButtons / sizeof *pokemonMiniButtons;
+	} else if (system == PCKT_GAME_MASTER) {
+		buttons = gameMasterButtons;
+		buttonCount = sizeof gameMasterButtons / sizeof *gameMasterButtons;
 	}
 	struct retro_input_descriptor descriptors[16];
 	size_t n = 0;

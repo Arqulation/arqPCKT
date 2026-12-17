@@ -42,5 +42,8 @@
    S1C88 from Epson's manual, and the machine from the hardware wiki. The BIOS starts and every game
    runs with picture and sound, and saves and states work. The shock sensor, rumble, LCD ghosting and
    PokeMini's `.eep` saves work too. Not yet: infrared, and hardware tests for docs/OPEN.md 72-81.
-7. The Game Master, then the Game.com.
+7. The Game Master, then the Game.com. **The Game Master runs**: the uPD78C11 (written from MAME's behaviour,
+   its opcode map recoded by tools/upd7810tab.py), the two SED1520s, the speaker on the timer's flip-flop.
+   Every game in MAME's list runs with picture and sound; run-ahead and states repeat. Not yet: the
+   Game.com.
 8. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.

@@ -10,7 +10,8 @@
 // arqPCKT's machines: the small handhelds, one at a time, picked by the game's file. Each system is
 // ported to C from ares (the WonderSwans and Neo Geo Pockets) or written from its documents (the rest);
 // until its port lands, a system loads its game and BIOS and shows a black screen. The WonderSwans' port
-// is src/ws, the Neo Geo Pockets' src/ngp, and the Pokemon mini, written from its documents, src/pokemini.
+// is src/ws, the Neo Geo Pockets' src/ngp; the Pokemon mini, written from its documents, src/pokemini, and
+// the Game Master src/gmaster.
 
 enum PcktSystem {
 	PCKT_WONDERSWAN,
@@ -67,6 +68,8 @@ enum {
 	PCKT_PM_A = 1 << 0, PCKT_PM_B = 1 << 1, PCKT_PM_C = 1 << 2, PCKT_PM_UP = 1 << 3,
 	PCKT_PM_DOWN = 1 << 4, PCKT_PM_LEFT = 1 << 5, PCKT_PM_RIGHT = 1 << 6, PCKT_PM_POWER = 1 << 7,
 	PCKT_PM_SHAKE = 1 << 8, // the shock sensor: the console shaken
+	PCKT_GM_RIGHT = 1 << 0, PCKT_GM_LEFT = 1 << 1, PCKT_GM_DOWN = 1 << 2, PCKT_GM_UP = 1 << 3,
+	PCKT_GM_B = 1 << 4, PCKT_GM_A = 1 << 5, PCKT_GM_SELECT = 1 << 6, PCKT_GM_START = 1 << 7,
 };
 
 // The palettes for black-and-white screens: greys, then tinted as some players like them

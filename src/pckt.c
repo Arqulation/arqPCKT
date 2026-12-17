@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pckt.h"
+#include "gmaster/gm.h"
 #include "ngp/jit.h"
 #include "ngp/ngp.h"
 #include "pokemini/pm.h"
@@ -29,7 +30,7 @@ static const struct PcktSystemInfo systems[PCKT_SYSTEMS] = {
 		{ { "the Neo Geo Pocket Color's BIOS", "ngpcbios.rom", "ngpc.zip", 0x10000, 0x6eeb6f40 } } },
 	[PCKT_POKEMON_MINI] = { "Pokemon Mini", "min", PM_WIDTH, PM_HEIGHT, 4000000.0 / PM_FRAME_STATES, PM_SOUND_RATE,
 		{ { "the Pokemon Mini's BIOS", "bios.min", "pokemini.zip", 0x1000, 0xaed3c14d } } },
-	[PCKT_GAME_MASTER] = { "Game Master", "bin", 61, 64, 60.0, 48000,
+	[PCKT_GAME_MASTER] = { "Game Master", "bin", GM_WIDTH, GM_HEIGHT, 60.0, GM_SOUND_RATE,
 		{ { "the Game Master's CPU ROM", "d78c11agf_e19.u1", "gmaster.zip", 0x1000, 0x05cc45e5 } } },
 	[PCKT_GAMECOM] = { "Game.com", "tgc", 200, 160, 59.732155, 48000,
 		{ { "the Game.com's internal ROM", "internal.bin", "gamecom.zip", 0x1000, 0xa0cec361 },
@@ -49,7 +50,11 @@ _Static_assert(SAME(PCKT_NGP_UP, NGP_UP) && SAME(PCKT_NGP_DOWN, NGP_DOWN) && SAM
 _Static_assert(SAME(PCKT_PM_A, PM_A) && SAME(PCKT_PM_B, PM_B) && SAME(PCKT_PM_C, PM_C) && SAME(PCKT_PM_UP, PM_UP) &&
 	SAME(PCKT_PM_DOWN, PM_DOWN) && SAME(PCKT_PM_LEFT, PM_LEFT) && SAME(PCKT_PM_RIGHT, PM_RIGHT) &&
 	SAME(PCKT_PM_POWER, PM_POWER) && SAME(PCKT_PM_SHAKE, PM_SHAKE), "pckt.h's Pokemon mini buttons are pm.h's");
+_Static_assert(SAME(PCKT_GM_RIGHT, GM_RIGHT) && SAME(PCKT_GM_LEFT, GM_LEFT) && SAME(PCKT_GM_DOWN, GM_DOWN) &&
+	SAME(PCKT_GM_UP, GM_UP) && SAME(PCKT_GM_B, GM_B) && SAME(PCKT_GM_A, GM_A) && SAME(PCKT_GM_SELECT, GM_SELECT) &&
+	SAME(PCKT_GM_START, GM_START), "pckt.h's Game Master buttons are gm.h's");
 #undef SAME
+_Static_assert(GM_SOUND_MAX <= PCKT_SOUND_FRAMES, "a Game Master frame's sound fits");
 _Static_assert(WS_SOUND_MAX <= PCKT_SOUND_FRAMES, "a WonderSwan frame's sound fits");
 _Static_assert(NGP_SOUND_MAX <= PCKT_SOUND_FRAMES, "a Neo Geo Pocket frame's sound fits");
 _Static_assert(NGP_WIDTH <= PCKT_MAX_WIDTH && NGP_HEIGHT <= PCKT_MAX_HEIGHT, "a Neo Geo Pocket's picture fits");
@@ -65,6 +70,10 @@ static bool isNeoGeoPocket(enum PcktSystem system) {
 
 static bool isPokemonMini(enum PcktSystem system) {
 	return system == PCKT_POKEMON_MINI;
+}
+
+static bool isGameMaster(enum PcktSystem system) {
+	return system == PCKT_GAME_MASTER;
 }
 
 const struct PcktSystemInfo* pcktSystemInfo(enum PcktSystem system) {
@@ -171,6 +180,9 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 	if (ok && isPokemonMini(system)) {
 		ok = pmLoad(rom, romSize, p->bios[0], p->biosSize[0]);
 	}
+	if (ok && isGameMaster(system)) {
+		ok = gmLoad(rom, romSize, p->bios[0], p->biosSize[0]);
+	}
 	if (!ok) {
 		pcktUnload(p);
 		return false;
@@ -188,6 +200,9 @@ void pcktUnload(struct Pckt* p) {
 	}
 	if (isPokemonMini(p->system)) {
 		pmUnload();
+	}
+	if (isGameMaster(p->system)) {
+		gmUnload();
 	}
 	free(p->rom);
 	free(p->bios[0]);
@@ -214,6 +229,9 @@ void pcktReset(struct Pckt* p) {
 		pmPower();
 		p->rumble = false;
 	}
+	if (isGameMaster(p->system)) {
+		gmPower();
+	}
 }
 
 void pcktSetTime(struct Pckt* p, int64_t now) {
@@ -233,7 +251,8 @@ static const uint32_t paletteEnds[PCKT_PALETTES][2] = {
 
 bool pcktMonochrome(const struct Pckt* p) {
 	return (isWonderSwan(p->system) && (ws.model == WS_WONDERSWAN || ws.model == WS_POCKET_CHALLENGE_V2)) ||
-		(isNeoGeoPocket(p->system) && ngp.m.model == NGP_MONO) || isPokemonMini(p->system);
+		(isNeoGeoPocket(p->system) && ngp.m.model == NGP_MONO) || isPokemonMini(p->system) ||
+		isGameMaster(p->system);
 }
 
 static void showPalette(struct Pckt* p, size_t pixels) {
@@ -303,7 +322,20 @@ static void pokemonMiniFrame(struct Pckt* p) {
 	p->frame++;
 }
 
+static void gameMasterFrame(struct Pckt* p) {
+	gmRunFrame((uint8_t) p->buttons);
+	showBlended(p, gm.picture, GM_WIDTH * GM_HEIGHT);
+	showPalette(p, GM_WIDTH * GM_HEIGHT);
+	p->soundFrames = gm.soundFrames;
+	memcpy(p->sound, gm.sound, gm.soundFrames * 2 * sizeof *p->sound);
+	p->frame++;
+}
+
 void pcktRunFrame(struct Pckt* p) {
+	if (isGameMaster(p->system)) {
+		gameMasterFrame(p);
+		return;
+	}
 	if (isPokemonMini(p->system)) {
 		pokemonMiniFrame(p);
 		return;
@@ -335,6 +367,13 @@ void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
 		if (which == PCKT_MEMORY_RAM) {
 			*size = sizeof pm.view;
 			return pm.view;
+		}
+		return NULL;
+	}
+	if (isGameMaster(p->system)) {
+		if (which == PCKT_MEMORY_RAM) {
+			*size = sizeof gm.m.ram;
+			return gm.m.ram;
 		}
 		return NULL;
 	}
@@ -462,7 +501,7 @@ enum { STATE_VERSION = 5, STATE_HEADER = 4 + 4 + 4 + 8 + 8,
 
 size_t pcktStateSize(const struct Pckt* p) {
 	return STATE_SIZE + (isWonderSwan(p->system) ? wsStateSize() : isNeoGeoPocket(p->system) ? ngpStateSize()
-		: isPokemonMini(p->system) ? pmStateSize() : 0);
+		: isPokemonMini(p->system) ? pmStateSize() : isGameMaster(p->system) ? gmStateSize() : 0);
 }
 
 static void put32(uint8_t* at, uint32_t v) {
@@ -492,6 +531,9 @@ bool pcktSave(const struct Pckt* p, uint8_t* data) {
 	if (isPokemonMini(p->system)) {
 		pmStateSave(data + STATE_SIZE);
 	}
+	if (isGameMaster(p->system)) {
+		gmStateSave(data + STATE_SIZE);
+	}
 	return true;
 }
 
@@ -510,6 +552,9 @@ bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
 		return false;
 	}
 	if (isPokemonMini(p->system) && !pmStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
+		return false;
+	}
+	if (isGameMaster(p->system) && !gmStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
 		return false;
 	}
 	double carry;

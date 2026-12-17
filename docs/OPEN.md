@@ -524,3 +524,14 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
 85. **The WonderSwan boot ROMs** are found by MAME's sizes and CRCs (`wswan.zip`, `wscolor.zip`). No dump of the
     SwanCrystal's is listed with a CRC, so `swancrystal_boot.rom` is taken by its name and size alone. None has
     been tried here.
+
+## The Game Master (`src/gmaster`)
+
+86. **The LCD controllers' start line** is honoured, as the SED1520 does: one game scrolls with it. MAME draws
+    without it.
+87. **The bus where nothing answers** (0x1000-0x3FFF) reads 0xFF; 0x4000-0x7FFF with no chip selected reads 0,
+    as in MAME. Neither is measured.
+88. **The CPU's half carry** comes from the adder (a carry out of bit 3). MAME's misses it when a carry in
+    makes the low nibble wrap to its own value; the counter's overflow flag is one register, where MAME sets
+    one and tests another. No game seen depends on either.
+89. **The speaker** is averaged over each sample and passed through a DC blocker; its loudness is ours.

@@ -29,6 +29,7 @@ set(CORE_SOURCES
 	src/ngp/a64/backend.c
 	src/pokemini/pm.c
 	src/pokemini/pmprc.c
+	src/gmaster/gm.c
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
