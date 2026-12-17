@@ -498,7 +498,7 @@ static bool spinJump(void) {
 	if (cpuOnZ80Ram()) {
 		return false;
 	}
-	uint64_t const cpu = M.clock[NGP_CPU], scalar = ngp.scalar[NGP_CPU], kge = M.clock[NGP_KGE];
+	uint64_t const cpu = M.clock[NGP_CPU], scalar = ngp.scalar[NGP_CPU], kge = ngpKgeVisibleClock();
 	if (kge <= cpu) {
 		return false;
 	}

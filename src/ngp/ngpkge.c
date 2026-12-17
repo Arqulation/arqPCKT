@@ -465,6 +465,42 @@ uint64_t ngpKgeClock(void) {
 	return M.clock[NGP_KGE] - (NGP_WIDTH - K.x) * step;
 }
 
+// Not ares's: the display's clock where it next does something the CPU's loop could see (spin skipping,
+// ngpcpu.c). Its lines' ends reach the CPU only through TI0 (a timer clocked by it, in mode 0), the
+// vblank interrupt (at line 152 and as the count goes round) and the power button's poll (the same each
+// line while nothing is pressed or let go); its counters are read only through 0x8008-0x8010, which a
+// loop that is skipped doesn't read. Otherwise it is its next run's clock.
+uint64_t ngpKgeVisibleClock(void) {
+	uint64_t clock = M.clock[NGP_KGE];
+	bool const steady = M.pollPowerButtonSkipCounter > 400 ||
+		(!M.pollPowerButtonSkipCounter && M.controls.power == ((ngp.buttons & NGP_POWER) != 0));
+	if (M.t0.mode == 0 || !steady || (K.stage != 1 && K.stage != 2)) {
+		return clock;
+	}
+	uint64_t const step = ngp.scalar[NGP_KGE];
+	unsigned stage = K.stage, v = K.vcounter;
+	unsigned hcounter = (K.hcounter + 3 * (NGP_WIDTH - K.x)) & 0x3ff; // at the pixels' end (stage 1)
+	for (unsigned lines = 0; lines < 400; lines++) {
+		if (stage == 1) {
+			clock += (515u - hcounter) * step; // to the line's end
+		}
+		// The line's end (afterLine)
+		v++;
+		if (v == 152 || v > K.vlines) {
+			return clock;
+		}
+		if (v >= 152) {
+			clock += 515u * step;
+			stage = 2;
+		} else {
+			clock += 3u * NGP_WIDTH * step;
+			hcounter = 3 * NGP_WIDTH;
+			stage = 1;
+		}
+	}
+	return M.clock[NGP_KGE];
+}
+
 // (each pixel went to the picture as it was drawn: the frontend sees it only once the frame has ended)
 static void frame(void) {
 	ngp.runEnd = true;

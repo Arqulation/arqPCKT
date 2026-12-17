@@ -397,6 +397,7 @@ uint8_t ngpKgeRead(uint32_t address);
 void ngpKgeWrite(uint32_t address, uint8_t data);
 void ngpKgeColors(void);
 uint64_t ngpKgeClock(void);
+uint64_t ngpKgeVisibleClock(void); // its next that a spin loop could see (ngpkge.c)
 void ngpPeripheralsFlush(void); // the clocks pending counted (ngpio.c)
 uint32_t ngpClocksToEvent(void); // the CPU chip's clocks before a timer, the RTC, the watchdog or the A/D converter could change anything (ngpio.c)
 void ngpSpinZ80Head(void);       // the Z80 starting an instruction (ngpcpu.c)
