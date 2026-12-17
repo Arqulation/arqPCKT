@@ -57,7 +57,10 @@ Sound button, which ares leaves off, on Select:
 
 The Pokémon Mini's rumble runs the controller's (Input > Rumble), and its slow LCD blends flickering
 pixels into greys (Video > LCD Ghosting; Off shows each frame as drawn). A save PokeMini wrote,
-`<game>.eep` in the saves folder, is read when there is no `.srm` yet.
+`<game>.eep` in the saves folder, is read when there is no `.srm` yet. Media and Saves > Pokemon Mini
+EEPROM set to Shared keeps one EEPROM for every game, `arqPCKT/pokemini.eeprom` in the saves folder, as
+the console has: the clock set in one game holds in all, and, as on the console, it has room for only
+a few games' saves.
 
 A game played upright turns the picture a quarter left, and the console reads the pads turned with it,
 so the D-pad still steers.

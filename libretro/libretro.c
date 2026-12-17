@@ -45,6 +45,12 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_pckt_rumble", "Rumble", NULL,
 		"The Pokemon mini's rumble motor runs the controller's rumble.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_pckt_eeprom", "Pokemon Mini EEPROM", "EEPROM",
+		"Per Game: each Pokemon mini game keeps its own save. Shared: one EEPROM for every game, as the "
+		"console has, so the clock set in one game holds in all, and like the console's it has room for only a "
+		"few games' saves. Applies on Restart.",
+		NULL, "media", { { "per_game", "Per Game" }, { "shared", "Shared, as the Console" }, { NULL, NULL } },
+		"per_game" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -52,6 +58,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The console's own memory." },
 	{ "video", "Video", "How the screen is shown." },
 	{ "input", "Input", "The controller." },
+	{ "media", "Media and Saves", "Where saves are kept." },
 	{ NULL, NULL, NULL },
 };
 
@@ -223,6 +230,55 @@ static void eepromImport(const char* game) {
 	free(data);
 }
 
+// A Pokemon mini's EEPROM shared by every game, as the console has it: <saves>/arqPCKT/pokemini.eeprom, read
+// at load and written two seconds after the game last changed it, at reset and at unload. The frontend then
+// isn't given it as the game's save.
+static char sharedPath[4096];
+static uint8_t sharedWritten[8192]; // the EEPROM as last written to the file
+static unsigned sharedQuiet;
+
+static void sharedOpen(void) {
+	sharedPath[0] = 0;
+	const char* saves = NULL;
+	if (pckt.system != PCKT_POKEMON_MINI || !optionIs(environ_cb, "arq_pckt_eeprom", "shared") ||
+		!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) || !saves || !saves[0]) {
+		return;
+	}
+	char folder[4096];
+	snprintf(folder, sizeof(folder), "%s/arqPCKT", saves);
+	path_mkdir(folder);
+	int const n = snprintf(sharedPath, sizeof(sharedPath), "%s/pokemini.eeprom", folder);
+	size_t room = 0;
+	uint8_t* const eeprom = pcktMemory(&pckt, PCKT_MEMORY_SAVE, &room);
+	if (n < 0 || (size_t) n >= sizeof(sharedPath) || !eeprom || room != sizeof sharedWritten) {
+		sharedPath[0] = 0;
+		return;
+	}
+	size_t size = 0;
+	uint8_t* const data = path_is_valid(sharedPath) ? readFile(sharedPath, &size) : NULL;
+	if (data && size == room) {
+		memcpy(eeprom, data, size);
+	}
+	free(data);
+	memcpy(sharedWritten, eeprom, room);
+	sharedQuiet = 0;
+}
+
+static void sharedWrite(bool now) {
+	size_t room = 0;
+	uint8_t* const eeprom = sharedPath[0] ? pcktMemory(&pckt, PCKT_MEMORY_SAVE, &room) : NULL;
+	if (!eeprom || room != sizeof sharedWritten || !memcmp(eeprom, sharedWritten, room)) {
+		return;
+	}
+	if (!now && ++sharedQuiet < 120) {
+		return;
+	}
+	if (writeWhole(sharedPath, eeprom, room)) {
+		memcpy(sharedWritten, eeprom, room);
+	}
+	sharedQuiet = 0;
+}
+
 static void saveFileWrite(bool now) {
 	uint32_t const changes = pcktSaveFileChanges(&pckt);
 	if (!saveFilePath[0] || changes == saveFileWritten) {
@@ -306,6 +362,7 @@ void retro_reset(void) {
 	if (loaded) {
 		showRumble(false);
 		saveFileWrite(true);
+		sharedWrite(true);
 		consoleWrite();
 		if (consoleCleared()) {
 			pcktConsoleClear(&pckt);
@@ -432,6 +489,7 @@ void retro_run(void) {
 	pcktSetTime(&pckt, (int64_t) time(NULL));
 	pcktRunFrame(&pckt);
 	saveFileWrite(false);
+	sharedWrite(false);
 	if (pckt.soundFrames) {
 		audio_batch_cb(pckt.sound, pckt.soundFrames);
 	}
@@ -609,7 +667,10 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	loaded = true;
 	saveFileOpen(game->path);
-	eepromImport(game->path);
+	sharedOpen();
+	if (!sharedPath[0]) {
+		eepromImport(game->path);
+	}
 	consoleOpen();
 	readOptions();
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble)) {
@@ -635,6 +696,7 @@ void retro_unload_game(void) {
 	if (loaded) {
 		showRumble(false);
 		saveFileWrite(true);
+		sharedWrite(true);
 		consoleWrite();
 		pcktUnload(&pckt);
 		loaded = false;
@@ -676,7 +738,12 @@ static void* memory(unsigned id, size_t* size) {
 		return NULL;
 	}
 	switch (id) {
-	case RETRO_MEMORY_SAVE_RAM: return pcktMemory(&pckt, PCKT_MEMORY_SAVE, size);
+	case RETRO_MEMORY_SAVE_RAM:
+		if (sharedPath[0]) {
+			*size = 0; // kept in the shared file instead
+			return NULL;
+		}
+		return pcktMemory(&pckt, PCKT_MEMORY_SAVE, size);
 	case RETRO_MEMORY_RTC: return pcktMemory(&pckt, PCKT_MEMORY_CLOCK, size);
 	case RETRO_MEMORY_SYSTEM_RAM: return pcktMemory(&pckt, PCKT_MEMORY_RAM, size);
 	default: return NULL;

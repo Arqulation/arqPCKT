@@ -491,8 +491,9 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
 
     A console woken from sleep keeps all three. So Console Memory: Kept puts them back when the BIOS
     hands over to the game (0x2102), with the counter run on by the wall clock. A game whose EEPROM is
-    still blank formats it and so asks for the time once: the console's EEPROM, shared by every game on
-    hardware, is each game's save here. What waking from sleep does in the BIOS is unchecked.
+    still blank formats it and so asks for the time once: by default each game keeps its own EEPROM, as
+    other emulators do. Media and Saves > Pokemon Mini EEPROM: Shared keeps one for every game, as the
+    console has, and then the clock set in one game holds in all. What waking from sleep does in the BIOS is unchecked.
 77. **Key interrupts** on a press only (the wiki); MAME raises them again every counter step while a
     key is held.
 78. **Timer details** where the wiki's tables are unclear, taken from MAME's bit layout: 0x2070 bits 0-1
