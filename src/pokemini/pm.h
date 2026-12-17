@@ -97,6 +97,13 @@ struct PmMachine {
 	int32_t highPassIn, highPassOut; // the DC blocker's last input and output
 	struct PmLcd lcd;
 	struct PmEeprom eeprom;
+	// What the console keeps while it sleeps, put back when the BIOS hands over to the game (pmConsoleLoad)
+	struct PmConsole {
+		uint32_t seconds;   // the second counter
+		uint8_t control;    // and its control (0x2008)
+		uint8_t pending;    // to be put back at the hand-over
+		uint8_t record[10]; // the EEPROM's last ten bytes: the time the games were set to
+	} console;
 	// How dark each pixel of the panel is, 0-255: its liquid crystal turns slowly (pmLcdPicture)
 	uint8_t shade[PM_WIDTH * PM_HEIGHT];
 };
@@ -126,16 +133,19 @@ extern struct Pm pm;
 // The game and the BIOS are copied. False for a BIOS that isn't 4 KiB or a game that is empty or over 2 MiB.
 bool pmLoad(const uint8_t* rom, size_t romSize, const uint8_t* bios, size_t biosSize);
 void pmUnload(void);
-// Power on: everything but the EEPROM and the console's clock (the second counter and its valid bit) starts
-// again, and the BIOS runs from its reset vector
+// Power on: everything but the EEPROM and the console's memory (pmConsoleLoad) starts again, and the BIOS
+// runs from its reset vector
 void pmPower(void);
 // A frame (one wrap of the PRC's counter, about 71.9 a second) with these keys held: the picture is in
 // pm.picture and the sound in pm.sound
 void pmRunFrame(uint16_t keys);
 
-// The console's own memory: the second counter, its control, the valid bit in 0x2002 and the time it was
-// saved at. Load it before pmPower; the counter runs on by the seconds since, if it was running.
-enum { PM_CONSOLE_SIZE = 4 + 4 + 4 + 8 };
+// The console's own memory, what it keeps while it sleeps between games: the second counter and its control,
+// whether the clock was set (0x2002 bit 1, which games set), and the EEPROM's last ten bytes, where games keep
+// the time they were set to and the counter's value then. The BIOS clears the counter and 0x2002 when it
+// starts, so they are put back when it hands over to the game (0x2102), as a console woken from sleep has
+// them. Load it before pmPower; the counter runs on by the seconds since, if it was running.
+enum { PM_CONSOLE_SIZE = 4 + 4 + 4 + 8 + 10 + 2 };
 void pmConsoleSave(uint8_t* data, int64_t now);
 bool pmConsoleLoad(const uint8_t* data, size_t size, int64_t now);
 void pmConsoleClear(void);

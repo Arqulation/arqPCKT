@@ -667,15 +667,32 @@ static void viewRefresh(void) {
 	memset(pm.view + 0x1100, 0xff, sizeof pm.view - 0x1100);
 }
 
+// What the console keeps, from the machine as it runs: nothing until a game has set the clock
+static void consoleKeep(void) {
+	if (M.reg[0x02] & 2) {
+		M.console.seconds = M.seconds;
+		M.console.control = M.reg[0x08];
+		memcpy(M.console.record, M.eeprom.data + PM_EEPROM_SIZE - 10, 10);
+		M.console.pending = 1;
+	}
+}
+
+// The BIOS hands over to the game: the console's memory as it was when it went to sleep
+static void consoleWake(void) {
+	M.seconds = M.console.seconds & 0xffffff;
+	M.reg[0x08] = M.console.control & 1;
+	M.reg[0x02] |= 2;
+	memcpy(M.eeprom.data + PM_EEPROM_SIZE - 10, M.console.record, 10);
+	M.console.pending = 0;
+}
+
 void pmPower(void) {
-	// What the console's battery keeps
-	uint32_t const seconds = M.seconds;
-	uint8_t const secondsControl = M.reg[0x08], control3 = M.reg[0x02];
-	struct PmEeprom eeprom = M.eeprom;
+	// What the console keeps
+	consoleKeep();
+	struct PmConsole const console = M.console;
+	struct PmEeprom const eeprom = M.eeprom;
 	memset(&M, 0, sizeof M);
-	M.seconds = seconds;
-	M.reg[0x08] = secondsControl;
-	M.reg[0x02] = control3 & 0x08;
+	M.console = console;
 	M.eeprom = eeprom;
 	M.eeprom.state = EE_IDLE, M.eeprom.out = 1, M.eeprom.scl = 1, M.eeprom.sda = 1;
 	M.prcNext = (uint64_t) PM_PRC_STATES * PM_TICKS_PER_STATE;
@@ -711,14 +728,17 @@ void pmRunFrame(uint16_t keys) {
 			pmAdvance(until);
 			continue;
 		}
+		if (M.console.pending && M.cpu.pc == 0x2102) {
+			consoleWake();
+		}
 		s1c88Instruction();
 	}
 	pmLcdPicture();
 	viewRefresh();
 }
 
-// ---- The console's memory: "PMCN", the second counter (4 bytes), its control and 0x2002's valid bit, the
-// time it was saved, little-endian
+// ---- The console's memory: "PMCN", the second counter (4 bytes), its control, whether the clock was set,
+// two spare bytes, the time it was saved (8), the EEPROM's last ten bytes and two spare, little-endian
 
 static const uint8_t consoleTag[4] = { 'P', 'M', 'C', 'N' };
 
@@ -737,11 +757,19 @@ static uint64_t get(const uint8_t* at, unsigned bytes) {
 }
 
 void pmConsoleSave(uint8_t* data, int64_t now) {
+	// From the machine if a game has set the clock, else what is still to be put back
+	struct PmConsole const kept = M.console;
+	consoleKeep();
+	struct PmConsole const c = M.console;
+	M.console = kept;
 	memset(data, 0, PM_CONSOLE_SIZE);
 	memcpy(data, consoleTag, 4);
-	put(data + 4, M.seconds, 4);
-	data[8] = M.reg[0x08];
-	data[9] = M.reg[0x02] & 0x08;
+	if (c.pending) {
+		put(data + 4, c.seconds, 4);
+		data[8] = c.control;
+		data[9] = 1;
+		memcpy(data + 20, c.record, 10);
+	}
 	put(data + 12, (uint64_t) now, 8);
 }
 
@@ -749,20 +777,23 @@ bool pmConsoleLoad(const uint8_t* data, size_t size, int64_t now) {
 	if (size != PM_CONSOLE_SIZE || memcmp(data, consoleTag, 4)) {
 		return false;
 	}
-	M.seconds = (uint32_t) get(data + 4, 4) & 0xffffff;
-	M.reg[0x08] = data[8] & 1;
-	M.reg[0x02] = (uint8_t) ((M.reg[0x02] & ~0x08) | (data[9] & 0x08));
-	int64_t const saved = (int64_t) get(data + 12, 8);
-	if ((M.reg[0x08] & 1) && now > saved) {
-		M.seconds = (uint32_t) ((M.seconds + (uint64_t) (now - saved)) & 0xffffff);
+	memset(&M.console, 0, sizeof M.console);
+	if (data[9]) {
+		M.console.seconds = (uint32_t) get(data + 4, 4) & 0xffffff;
+		M.console.control = data[8] & 1;
+		memcpy(M.console.record, data + 20, 10);
+		M.console.pending = 1;
+		int64_t const saved = (int64_t) get(data + 12, 8);
+		if (M.console.control && now > saved) {
+			M.console.seconds = (uint32_t) ((M.console.seconds + (uint64_t) (now - saved)) & 0xffffff);
+		}
 	}
 	return true;
 }
 
 void pmConsoleClear(void) {
-	M.seconds = 0;
-	M.reg[0x08] = 0;
-	M.reg[0x02] &= (uint8_t) ~0x08;
+	memset(&M.console, 0, sizeof M.console);
+	M.reg[0x02] &= (uint8_t) ~2;
 }
 
 // ---- States: the machine as it is

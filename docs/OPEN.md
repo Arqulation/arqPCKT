@@ -481,8 +481,18 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
     MAME has none. Games' pace depends on it.
 75. **When the PRC's interrupts ($03, $04) fire** within its counter, and its counter's range
     (0x01-0x41, drawing from 0x17, from the wiki; MAME 0x00-0x41 and 0x18).
-76. **The second counter's valid bit** (0x2002 bit 3, read from the wiki's table layout). A new
-    console starts with it clear, so games ask for the time.
+76. **The clock between games** (settled by tracing the BIOS and games). At every start the BIOS
+    clears the second counter (0x2008) and writes 0x2002 itself, so neither survives a cold start.
+    Games mark the clock as set with 0x2002 bit 1, and keep their time base in the EEPROM's last ten
+    bytes:
+    - the counter's value (3 bytes);
+    - the date and time then (6 bytes);
+    - their sum (1 byte).
+
+    A console woken from sleep keeps all three. So Console Memory: Kept puts them back when the BIOS
+    hands over to the game (0x2102), with the counter run on by the wall clock. A game whose EEPROM is
+    still blank formats it and so asks for the time once: the console's EEPROM, shared by every game on
+    hardware, is each game's save here. What waking from sleep does in the BIOS is unchecked.
 77. **Key interrupts** on a press only (the wiki); MAME raises them again every counter step while a
     key is held.
 78. **Timer details** where the wiki's tables are unclear, taken from MAME's bit layout: 0x2070 bits 0-1
