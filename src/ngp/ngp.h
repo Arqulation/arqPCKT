@@ -256,6 +256,24 @@ struct NgpMachine {
 	struct NgpFlash flash[2];
 };
 
+// The Z80's hand-over (ngpapu.c): GCC's __builtin_setjmp, which saves only what a jump back needs, where
+// GCC builds it; elsewhere (clang has it on few targets) the C library's, without the signal mask
+#if defined(__GNUC__) && !defined(__clang__) && !defined(NGP_LIBC_SETJMP)
+typedef void* NgpJumpBuffer[5];
+#define NGP_SETJMP(b) __builtin_setjmp(b)
+#define NGP_LONGJMP(b) __builtin_longjmp((b), 1)
+#else
+#include <setjmp.h>
+typedef jmp_buf NgpJumpBuffer;
+#if defined(_WIN32)
+#define NGP_SETJMP(b) setjmp(b)
+#define NGP_LONGJMP(b) longjmp((b), 1)
+#else
+#define NGP_SETJMP(b) _setjmp(b)
+#define NGP_LONGJMP(b) _longjmp((b), 1)
+#endif
+#endif
+
 struct Ngp {
 	struct NgpMachine m;
 
@@ -274,7 +292,7 @@ struct Ngp {
 	bool runEnd;            // the display reached the frame's end
 	bool apuActive;         // running now, above the CPU in the C stack (ngpapu.c)
 	uint8_t yieldTo;        // the part the last one to return handed over to
-	void* apuYield[5];      // where the Z80 jumps back to when it hands over (ngpapu.c)
+	NgpJumpBuffer apuYield; // where the Z80 jumps back to when it hands over (ngpapu.c)
 	uint32_t colors[4096];  // the colours as the frontend shows them (0RGB8888)
 	uint32_t picture[NGP_WIDTH * NGP_HEIGHT];
 	int16_t sound[2 * NGP_SOUND_MAX];

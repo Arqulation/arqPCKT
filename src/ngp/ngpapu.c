@@ -242,7 +242,7 @@ case (id) + 1: /* (the sound chip's wait, ngpPsgCatchUp) */
 static __attribute__((noreturn)) void yield(unsigned stage, unsigned to) {
 	APU.stage = (uint8_t) stage;
 	ngp.yieldTo = (uint8_t) to;
-	__builtin_longjmp(ngp.apuYield, 1);
+	NGP_LONGJMP(ngp.apuYield);
 }
 
 static inline bool replaying(void) {
@@ -436,7 +436,7 @@ static __attribute__((noinline, noreturn)) void apuLoop(void) {
 
 void ngpApuRun(void) {
 	ngp.apuActive = true;
-	if (!__builtin_setjmp(ngp.apuYield)) {
+	if (!NGP_SETJMP(ngp.apuYield)) {
 		apuLoop();
 	}
 	ngp.apuActive = false;
