@@ -547,9 +547,9 @@ static void systemWriteIO(uint8_t port, uint8_t data) {
 
 static void serialReceive(void) {
 	bool const listening = ws.m.serial.enable;
-	struct PcktLinkEvent e;
+	struct ArqCableEvent e;
 	while (pcktLink->receive(pcktLink->context, ws.m.serial.tick, listening, &e)) {
-		if (!listening || e.arrive < ws.m.serial.enabledAt || e.kind != PCKT_LINK_BYTE || e.speed != ws.m.serial.baudRate) {
+		if (!listening || e.arrive < ws.m.serial.enabledAt || e.kind != ARQ_CABLE_BYTE || e.extra != ws.m.serial.baudRate) {
 			continue; // the port off, or the other at the other speed: nothing whole comes in
 		}
 		if (ws.m.serial.rxFull) {
@@ -576,7 +576,7 @@ static void serialRun(void) {
 				if (ws.m.serial.txBitClock == 0 && pcktLink) {
 					// The start bit: the byte is on its way, whole at the other end 10 bits on
 					uint64_t const bit = ws.m.serial.baudRate ? 1 : 4;
-					struct PcktLinkEvent const e = { ws.m.serial.tick + 10 * bit, PCKT_LINK_BYTE, ws.m.serial.dataTx,
+					struct ArqCableEvent const e = { ws.m.serial.tick + 10 * bit, ARQ_CABLE_BYTE, ws.m.serial.dataTx,
 						ws.m.serial.baudRate };
 					pcktLink->send(pcktLink->context, ws.m.serial.tick, &e);
 				}

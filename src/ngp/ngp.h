@@ -173,7 +173,7 @@ struct NgpMachine {
 		uint64_t checkAt; // when the cable is next looked at
 		uint64_t txInterruptAt, txEnd;
 		uint8_t txBusy, txWaiting, rxBuffer, rxFull, rxPending, rxNext, cts, queued;
-		struct PcktLinkEvent queue[8]; // what's coming, by when it arrives
+		struct ArqCableEvent queue[8]; // what's coming, by when it arrives
 	} sio;
 	struct {
 		uint32_t counter;

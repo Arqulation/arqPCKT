@@ -55,7 +55,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_pckt STATIC ${CORE_SOURCES})
 target_include_directories(arq_pckt PUBLIC src)
-target_link_libraries(arq_pckt PUBLIC m PRIVATE arqulators-v30 arqulators-tlcs900 arqulators-z80 arqulators-emit)
+target_link_libraries(arq_pckt PUBLIC m arqulators-common PRIVATE arqulators-v30 arqulators-tlcs900 arqulators-z80 arqulators-emit)
 target_compile_options(arq_pckt PRIVATE -O3 -falign-functions=64)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)
@@ -69,26 +69,13 @@ target_link_libraries(pcktrun arq_pckt ZLIB::ZLIB m)
 
 # Link Mode Together's second console: another copy of the whole core and its libretro frontend, linked
 # into one object whose names are its own but its libretro functions, renamed arqpair_retro_*
-# (scripts/pair.cmake), so the libretro core and the app hold both consoles
+# (Arqulators' arqulators_pair_object), so the libretro core and the app hold both consoles
 add_library(arq_pckt_pair OBJECT ${CORE_SOURCES} libretro/libretro.c libretro/link.c)
 target_include_directories(arq_pckt_pair PRIVATE src arqulators/libretro)
 target_link_libraries(arq_pckt_pair PRIVATE arqulators-v30 arqulators-tlcs900 arqulators-z80 arqulators-emit
-	arqulators-libretro arqulators-archive)
+	arqulators-common arqulators-libretro arqulators-archive)
 target_compile_options(arq_pckt_pair PRIVATE -O3 -falign-functions=64)
-target_compile_definitions(arq_pckt_pair PRIVATE ARQ_PCKT_PAIR_COPY)
-set(PAIR_OBJECT ${CMAKE_CURRENT_BINARY_DIR}/pair.o)
-if(CMAKE_C_COMPILER_TARGET)
-	set(PAIR_TARGET --target=${CMAKE_C_COMPILER_TARGET})
-endif()
-add_custom_command(OUTPUT ${PAIR_OBJECT}
-	COMMAND ${CMAKE_C_COMPILER} ${PAIR_TARGET} -r -nostdlib -o ${PAIR_OBJECT}.whole $<TARGET_OBJECTS:arq_pckt_pair>
-		-Wl,--whole-archive $<TARGET_FILE:arqulators-libretro> $<TARGET_FILE:arqulators-archive> -Wl,--no-whole-archive
-	COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DOBJCOPY=${CMAKE_OBJCOPY} -DIN=${PAIR_OBJECT}.whole -DOUT=${PAIR_OBJECT}
-		-P ${CMAKE_CURRENT_SOURCE_DIR}/scripts/pair.cmake
-	DEPENDS arq_pckt_pair arqulators-libretro arqulators-archive $<TARGET_OBJECTS:arq_pckt_pair> scripts/pair.cmake
-	COMMAND_EXPAND_LISTS VERBATIM)
-add_custom_target(arq_pckt_pair_object DEPENDS ${PAIR_OBJECT})
-set_source_files_properties(${PAIR_OBJECT} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+arqulators_pair_object(arq_pckt_pair PAIR_OBJECT)
 find_package(Threads REQUIRED)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for

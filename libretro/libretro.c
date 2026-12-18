@@ -36,8 +36,8 @@ enum { SCREENS_SIDE, SCREENS_STACKED, SCREENS_PLAYER1, SCREENS_PLAYER2 };
 static int screens;
 
 static void screensSize(unsigned w, unsigned h, unsigned* W, unsigned* H) {
-	*W = togetherRunning() && screens == SCREENS_SIDE ? 2 * w : w;
-	*H = togetherRunning() && screens == SCREENS_STACKED ? 2 * h : h;
+	*W = arqPairRunning() && screens == SCREENS_SIDE ? 2 * w : w;
+	*H = arqPairRunning() && screens == SCREENS_STACKED ? 2 * h : h;
 }
 
 // Keys and values match saved configurations; labels are what the menu shows. The sections and their
@@ -423,7 +423,7 @@ static void showOptions(void) {
 		{ "arq_pckt_rumble", pokemonMini },
 		{ "arq_pckt_eeprom", pokemonMini },
 		{ "arq_pckt_link_mode", pcktHasLink(system) },
-		{ "arq_pckt_link_screens", togetherRunning() },
+		{ "arq_pckt_link_screens", arqPairRunning() },
 		{ "arq_pckt_link_timing", pcktHasLink(system) },
 	};
 	for (size_t i = 0; i < sizeof shown / sizeof *shown; i++) {
@@ -469,7 +469,7 @@ void retro_reset(void) {
 		} else {
 			pcktReset(&pckt);
 		}
-		togetherReset();
+		arqPairReset();
 	}
 }
 
@@ -623,7 +623,7 @@ static void showBoth(unsigned w, unsigned h) {
 	static int16_t sound[2 * PCKT_SOUND_FRAMES];
 	static unsigned toldW, toldH;
 	unsigned sw, sh;
-	const uint32_t* const second = togetherPicture(&sw, &sh);
+	const uint32_t* const second = arqPairPicture(&sw, &sh);
 	unsigned W, H;
 	screensSize(w, h, &W, &H);
 	for (unsigned y = 0; y < H; y++) {
@@ -653,7 +653,7 @@ static void showBoth(unsigned w, unsigned h) {
 	}
 	video_cb(both, W, H, W * sizeof(uint32_t));
 	size_t secondFrames;
-	const int16_t* const secondSound = togetherSound(&secondFrames);
+	const int16_t* const secondSound = arqPairSound(&secondFrames);
 	size_t const frames = pckt.soundFrames;
 	for (size_t i = 0; i < 2 * frames; i++) {
 		int const a = screens == SCREENS_PLAYER2 ? 0 : pckt.sound[i];
@@ -691,23 +691,23 @@ void retro_run(void) {
 	}
 	pckt.buttons = held;
 	pcktSetTime(&pckt, (int64_t) time(NULL));
-	linkFrameBegin();
-	if (togetherRunning()) {
+	arqCableFrameBegin();
+	if (arqPairRunning()) {
 		int16_t second[16] = { 0 }; // the system's buttons, as player 2 holds them
 		for (size_t i = 0; i < buttonCount; i++) {
 			second[buttons[i].id] = input_state_cb(1, RETRO_DEVICE_JOYPAD, 0, buttons[i].id);
 		}
-		togetherFrameStart(second);
+		arqPairFrameStart(second);
 	}
 	pcktRunFrame(&pckt);
-	linkFrameEnd();
-	togetherFrameEnd();
+	arqCableFrameEnd();
+	arqPairFrameEnd();
 	saveFileWrite(false);
 	sharedWrite(false);
 	showRotation();
 	showRumble(rumbleOn && pckt.rumble);
 	const struct PcktSystemInfo* const s = pcktSystemInfo(pckt.system);
-	if (togetherRunning()) {
+	if (arqPairRunning()) {
 		showBoth(s->width, s->height);
 		return;
 	}
@@ -957,7 +957,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	rotationShown = 0;
 	showRotation();
 	linkStart(game);
-	if (togetherRunning()) {
+	if (arqPairRunning()) {
 		describeButtons(2);
 	}
 	showOptions();
@@ -990,22 +990,22 @@ unsigned retro_get_region(void) {
 
 // With Link Mode Together, the second console and the cable follow this one's
 size_t retro_serialize_size(void) {
-	return loaded ? pcktStateSize(&pckt) + togetherStateSize() : 0;
+	return loaded ? pcktStateSize(&pckt) + arqPairStateSize() : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
 	if (!loaded || size < retro_serialize_size()) {
 		return false;
 	}
-	return pcktSave(&pckt, data) && (!togetherRunning() || togetherSave((uint8_t*) data + pcktStateSize(&pckt)));
+	return pcktSave(&pckt, data) && (!arqPairRunning() || arqPairSave((uint8_t*) data + pcktStateSize(&pckt)));
 }
 
 bool retro_unserialize(const void* data, size_t size) {
 	size_t const own = loaded ? pcktStateSize(&pckt) : 0;
-	if (!loaded || size < own + togetherStateSize()) {
+	if (!loaded || size < own + arqPairStateSize()) {
 		return false;
 	}
-	return pcktLoadState(&pckt, data, own) && (!togetherRunning() || togetherLoad((const uint8_t*) data + own, size - own));
+	return pcktLoadState(&pckt, data, own) && (!arqPairRunning() || arqPairLoad((const uint8_t*) data + own, size - own));
 }
 
 void retro_cheat_reset(void) {

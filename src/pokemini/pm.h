@@ -119,7 +119,7 @@ struct PmMachine {
 		uint8_t on;         // the receiver is on (its disable isn't driven high)
 		uint8_t queued;
 		uint8_t spare[3];
-		struct PcktLinkEvent queue[8]; // what arrives before the next look
+		struct ArqCableEvent queue[8]; // what arrives before the next look
 	} ir;
 };
 

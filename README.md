@@ -66,8 +66,12 @@ games two play (Link > Link Mode, then Restart):
     Games that wait patiently for each other work; games that time the cable tightly don't connect.
   - Exact: the console that sent last leads and the other keeps just behind it, so what's sent comes in
     exactly when a real cable would bring it. The network's delay slows both, so it wants a short ping:
-    a Neo Geo Pocket game that won't connect with Standard links with up to about 8 ms of ping, and gives
-    up at 16. Both players should pick the same.
+    a Neo Geo Pocket game that won't connect with Standard links with up to about 8 ms of ping on one
+    handheld tried, and gives up at 16; on another it linked only on the same network with no added
+    delay.
+
+  Both players pick the same timing: netplay joins only players who did. A message says when the cable
+  joins and when the other player leaves.
 
 The Pokémon Mini's infrared flashes far faster than a frame, so its games link only Together. The
 Pocket Challenge V2 has no link port, and the Game Master and the Game.com have no link yet.

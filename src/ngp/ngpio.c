@@ -698,19 +698,19 @@ static void sioStart(uint64_t now) {
 	M.sio.txEnd = now + bits * bit;
 	uint64_t arrive = now + bits * bit - bit / 2;
 	uint64_t const soonest = now + pcktLink->lookahead(pcktLink->context);
-	struct PcktLinkEvent const e = { arrive > soonest ? arrive : soonest, PCKT_LINK_BYTE, M.sc0.buffer, sioSpeed() };
+	struct ArqCableEvent const e = { arrive > soonest ? arrive : soonest, ARQ_CABLE_BYTE, M.sc0.buffer, sioSpeed() };
 	pcktLink->send(pcktLink->context, now, &e);
 }
 
-static void sioArrive(const struct PcktLinkEvent* e, uint64_t now) {
-	if (e->kind == PCKT_LINK_LINE) {
+static void sioArrive(const struct ArqCableEvent* e, uint64_t now) {
+	if (e->kind == ARQ_CABLE_LINE) {
 		M.sio.cts = e->value;
 		if (!M.sio.cts && M.sio.txWaiting) {
 			sioStart(now);
 		}
 		return;
 	}
-	if (!M.sc0.receiving || e->speed != sioSpeed()) {
+	if (!M.sc0.receiving || e->extra != sioSpeed()) {
 		return; // not listening, or at another rate: nothing whole comes in
 	}
 	if (!M.sio.rxFull) {
@@ -764,7 +764,7 @@ static void sioStep(uint32_t clocks) {
 	sioDue(now);
 	if (now >= M.sio.checkAt) {
 		M.sio.checkAt = (now / SIO_PERIOD + 1) * SIO_PERIOD;
-		struct PcktLinkEvent e;
+		struct ArqCableEvent e;
 		while (pcktLink->receive(pcktLink->context, M.sio.checkAt, true, &e)) {
 			if (M.sio.queued < sizeof M.sio.queue / sizeof *M.sio.queue) {
 				M.sio.queue[M.sio.queued++] = e;
@@ -1499,7 +1499,7 @@ static void writeIO(uint8_t address, uint8_t data) {
 	case 0xb2: // RTS, to the other console's CTS0
 		if (pcktLink && (data & 1) != M.rtsDisable) {
 			uint64_t const now = M.sio.tick;
-			struct PcktLinkEvent const e = { now + pcktLink->lookahead(pcktLink->context), PCKT_LINK_LINE, (uint8_t) (data & 1), 0 };
+			struct ArqCableEvent const e = { now + pcktLink->lookahead(pcktLink->context), ARQ_CABLE_LINE, (uint8_t) (data & 1), 0 };
 			pcktLink->send(pcktLink->context, now, &e);
 		}
 		M.rtsDisable = data & 1;

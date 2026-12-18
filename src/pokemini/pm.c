@@ -414,9 +414,9 @@ static void irLook(bool listening) {
 	pcktLink->progress(pcktLink->context, now);
 	if (now >= M.ir.checkAt) {
 		M.ir.checkAt = (now / IR_LOOK + 1) * IR_LOOK;
-		struct PcktLinkEvent e;
+		struct ArqCableEvent e;
 		while (pcktLink->receive(pcktLink->context, M.ir.checkAt, listening, &e)) {
-			if (e.kind != PCKT_LINK_LINE) {
+			if (e.kind != ARQ_CABLE_LINE) {
 				continue;
 			}
 			if (M.ir.queued == sizeof M.ir.queue / sizeof *M.ir.queue) {
@@ -448,7 +448,7 @@ static void irStep(void) {
 static void irLed(void) {
 	uint8_t const led = (M.reg[0x60] & M.reg[0x61] & 0x02) != 0;
 	if (pcktLink && led != M.ir.led) {
-		struct PcktLinkEvent const e = { irNow() + PM_IR_STATES, PCKT_LINK_LINE, led, 0 };
+		struct ArqCableEvent const e = { irNow() + PM_IR_STATES, ARQ_CABLE_LINE, led, 0 };
 		pcktLink->send(pcktLink->context, irNow(), &e);
 	}
 	M.ir.led = led;

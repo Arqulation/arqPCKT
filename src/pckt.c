@@ -256,9 +256,9 @@ void pcktReset(struct Pckt* p) {
 	}
 }
 
-const struct PcktLink* pcktLink;
+const struct ArqCable* pcktLink;
 
-void pcktSetLink(const struct PcktLink* link) {
+void pcktSetLink(const struct ArqCable* link) {
 	pcktLink = link;
 }
 

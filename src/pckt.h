@@ -182,8 +182,8 @@ void pcktConsoleClear(struct Pckt* p);
 
 // The link port (src/link.h): what it's plugged into, NULL for nothing, for every console run from now on
 // (a Pocket Challenge V2 has none). pcktHasLink: whether the system's port is modelled.
-struct PcktLink;
-void pcktSetLink(const struct PcktLink* link);
+struct ArqCable;
+void pcktSetLink(const struct ArqCable* link);
 bool pcktHasLink(enum PcktSystem system);
 // The least time, in the system's link ticks, from a console sending to the other having it
 uint64_t pcktLinkLookahead(enum PcktSystem system);
