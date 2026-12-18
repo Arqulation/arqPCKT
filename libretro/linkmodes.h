@@ -17,7 +17,8 @@
 void linkFrameBegin(void);
 void linkFrameEnd(void);
 
-void linkSeparate(retro_environment_t environment, bool on);
+// Exact: the follower keeps just behind the leader, so what one sends comes in at the tick it should
+void linkSeparate(retro_environment_t environment, bool on, bool exact, uint64_t lookahead);
 
 bool togetherStart(retro_environment_t environment, const struct retro_game_info* game, const char* saveDir,
 	uint64_t lookahead, char* error, size_t errorSize);

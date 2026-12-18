@@ -5,6 +5,7 @@
 #define PCKT_PM_H
 
 #include "s1c88.h"
+#include "link.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -42,6 +43,9 @@ enum {
 #define PM_OSC2_TICKS 15625u // one period of the 32768 Hz oscillator
 #define PM_PRC_STATES 856u   // one step of the PRC's counter; 65 make a frame
 #define PM_FRAME_STATES (65u * PM_PRC_STATES)
+// The infrared link: what one console's LED does reaches the other this many CPU states on (light is
+// faster, but the consoles look at the link this often), so it's pcktLinkLookahead's
+#define PM_IR_STATES 256u
 
 struct PmTimer {
 	uint8_t scale;  // 0x18/0x1A/0x1C: the enables and prescalers of the high and low halves
@@ -106,6 +110,17 @@ struct PmMachine {
 	} console;
 	// How dark each pixel of the panel is, 0-255: its liquid crystal turns slowly (pmLcdPicture)
 	uint8_t shade[PM_WIDTH * PM_HEIGHT];
+	// The infrared link (pm.c), with a console at the other end
+	struct PmIr {
+		uint64_t checkAt;   // the next look at the link, in CPU states
+		uint8_t led;        // this console's LED is lit
+		uint8_t light;      // the other's is, as it reaches this one
+		uint8_t rx;         // the receiver's output
+		uint8_t on;         // the receiver is on (its disable isn't driven high)
+		uint8_t queued;
+		uint8_t spare[3];
+		struct PcktLinkEvent queue[8]; // what arrives before the next look
+	} ir;
 };
 
 struct Pm {

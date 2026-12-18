@@ -383,9 +383,80 @@ static void eepromLines(uint8_t scl, uint8_t sda) {
 	}
 }
 
+// ---- The infrared link (PM_I_O_Port: an unmodulated diode transceiver). With another console at the other
+// end (src/link.h), this one's LED (the port's bit 1 driven high) lights the other's receiver, which reads 1
+// on bit 0 while the light is on and its disable (bit 5 driven high) is off; it interrupts (0x0F) as its
+// output rises (PM_Bios: latched on the rising edge). Whether a console's receiver sees its own LED, and the
+// receiver's polarity, are unmeasured (docs/OPEN.md). The link is looked at every IR_LOOK states (less than
+// the light's delay, so two consoles never wait on each other) for all that changes before the next look, which then comes in at the state it arrives, so it's the same every time.
+// With nothing at the other end the receiver reads 0, as MAME's does.
+
+enum { IR_LOOK = PM_IR_STATES / 2 };
+
+static uint64_t irNow(void) {
+	return M.time / PM_TICKS_PER_STATE;
+}
+
+static bool irEnabled(void) {
+	return !(M.reg[0x60] & M.reg[0x61] & 0x20);
+}
+
+static void irOutput(void) {
+	uint8_t const rx = M.ir.light && irEnabled();
+	if (rx && !M.ir.rx) {
+		pmIrqRaise(0x2a, 0x80);
+	}
+	M.ir.rx = rx;
+}
+
+static void irLook(bool listening) {
+	uint64_t const now = irNow();
+	pcktLink->progress(pcktLink->context, now);
+	if (now >= M.ir.checkAt) {
+		M.ir.checkAt = (now / IR_LOOK + 1) * IR_LOOK;
+		struct PcktLinkEvent e;
+		while (pcktLink->receive(pcktLink->context, M.ir.checkAt, listening, &e)) {
+			if (e.kind != PCKT_LINK_LINE) {
+				continue;
+			}
+			if (M.ir.queued == sizeof M.ir.queue / sizeof *M.ir.queue) {
+				M.ir.light = M.ir.queue[0].value; // more changes than a look can hold: the oldest goes now
+				memmove(M.ir.queue, M.ir.queue + 1, --M.ir.queued * sizeof *M.ir.queue);
+			}
+			M.ir.queue[M.ir.queued++] = e;
+		}
+	}
+	unsigned taken = 0;
+	while (taken < M.ir.queued && M.ir.queue[taken].arrive <= now) {
+		M.ir.light = M.ir.queue[taken++].value;
+		irOutput();
+	}
+	if (taken) {
+		M.ir.queued = (uint8_t) (M.ir.queued - taken);
+		memmove(M.ir.queue, M.ir.queue + taken, M.ir.queued * sizeof *M.ir.queue);
+	}
+}
+
+// Before each instruction, with a console at the other end. A receiver that's off only takes what's already
+// come (its output is 0 whatever the light); turned on, it first looks for all that came by then.
+static void irStep(void) {
+	if (irNow() >= M.ir.checkAt || (M.ir.queued && M.ir.queue[0].arrive <= irNow())) {
+		irLook(irEnabled());
+	}
+}
+
+static void irLed(void) {
+	uint8_t const led = (M.reg[0x60] & M.reg[0x61] & 0x02) != 0;
+	if (pcktLink && led != M.ir.led) {
+		struct PcktLinkEvent const e = { irNow() + PM_IR_STATES, PCKT_LINK_LINE, led, 0 };
+		pcktLink->send(pcktLink->context, irNow(), &e);
+	}
+	M.ir.led = led;
+}
+
 // The I/O port (PM_I_O_Port): 0x60 picks each bit's direction (1 out), 0x61 is the latch and what's read. Bit
 // 0 the IR receiver, 1 the IR transmitter, 2 and 3 the EEPROM, 4 the rumble motor, 5 the IR receiver's disable,
-// 6 reads 1. Nothing is on the IR link: its receiver reads 0, as MAME's does.
+// 6 reads 1.
 static void ioUpdate(void) {
 	uint8_t const dir = M.reg[0x60], data = M.reg[0x61];
 	uint8_t const scl = dir & 8 ? data >> 3 & 1 : 1;
@@ -393,12 +464,21 @@ static void ioUpdate(void) {
 	eepromLines(scl, sda);
 	M.rumble = (dir & data & 0x10) != 0;
 	pm.rumbled |= M.rumble;
+	irLed();
+	if (pcktLink) {
+		if (irEnabled() && !M.ir.on) {
+			M.ir.checkAt = 0; // just turned on: look now for all that came by this state
+			irLook(true);
+		}
+		M.ir.on = irEnabled();
+		irOutput();
+	}
 }
 
 static uint8_t ioRead(void) {
 	uint8_t const dir = M.reg[0x60];
 	uint8_t const sda = M.eeprom.sda & M.eeprom.out;
-	uint8_t const input = (uint8_t) (0x20 | sda << 2 | M.eeprom.scl << 3);
+	uint8_t const input = (uint8_t) (0x20 | sda << 2 | M.eeprom.scl << 3 | M.ir.rx);
 	return (uint8_t) ((M.reg[0x61] & dir) | (input & ~dir) | 0x40);
 }
 
@@ -730,6 +810,9 @@ void pmRunFrame(uint16_t keys) {
 		}
 		if (M.console.pending && M.cpu.pc == 0x2102) {
 			consoleWake();
+		}
+		if (pcktLink) {
+			irStep();
 		}
 		s1c88Instruction();
 	}

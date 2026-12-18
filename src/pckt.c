@@ -136,7 +136,7 @@ static enum WsModel swanModel(enum PcktSystem system) {
 static const struct PcktBios bootRoms[] = {
 	[WS_WONDERSWAN] = { "the WonderSwan's boot ROM", "wswan_boot.rom", "wswan.zip", 0x1000, 0x7f35f890 },
 	[WS_WONDERSWAN_COLOR] = { "the WonderSwan Color's boot ROM", "wscolor_boot.rom", "wscolor.zip", 0x2000, 0xcb06d9c3 },
-	[WS_SWANCRYSTAL] = { "the SwanCrystal's boot ROM", "swancrystal_boot.rom", NULL, 0x2000, 0 },
+	[WS_SWANCRYSTAL] = { "the SwanCrystal's boot ROM", "swancrystal_boot.rom", NULL, 0x2000, 0x0b382c81 },
 };
 
 const struct PcktBios* pcktBootRom(enum PcktSystem system) {
@@ -263,12 +263,14 @@ void pcktSetLink(const struct PcktLink* link) {
 }
 
 bool pcktHasLink(enum PcktSystem system) {
-	return (isWonderSwan(system) && system != PCKT_POCKET_CHALLENGE_V2) || isNeoGeoPocket(system);
+	return (isWonderSwan(system) && system != PCKT_POCKET_CHALLENGE_V2) || isNeoGeoPocket(system) ||
+		system == PCKT_POKEMON_MINI;
 }
 
 uint64_t pcktLinkLookahead(enum PcktSystem system) {
-	// a byte at 38400 baud in 80-clock ticks; two lines of a Neo Geo Pocket's clocks, past the cable's look
-	return isWonderSwan(system) ? 10 : isNeoGeoPocket(system) ? 1024 : 0;
+	// a byte at 38400 baud in 80-clock ticks; two lines of a Neo Geo Pocket's clocks, past the cable's look; a
+	// Pokemon mini's infrared look, in CPU states
+	return isWonderSwan(system) ? 10 : isNeoGeoPocket(system) ? 1024 : system == PCKT_POKEMON_MINI ? PM_IR_STATES : 0;
 }
 
 void pcktSetTime(struct Pckt* p, int64_t now) {
@@ -399,7 +401,8 @@ void pcktRunFrame(struct Pckt* p) {
 		return;
 	}
 	// No system runs yet: a black screen and silence, as long as a frame lasts
-	double const samples = systems[p->system].soundRate / systems[p->system].fps + p->soundCarry;
+	const struct PcktSystemInfo* const info = &systems[p->system < PCKT_SYSTEMS ? p->system : 0];
+	double const samples = info->soundRate / info->fps + p->soundCarry;
 	size_t const whole = (size_t) samples;
 	p->soundCarry = samples - (double) whole;
 	p->soundFrames = whole < PCKT_SOUND_FRAMES ? whole : PCKT_SOUND_FRAMES;
@@ -553,7 +556,7 @@ void pcktConsoleClear(struct Pckt* p) {
 
 // A state: "PCKT", its version, the system, the frame count and the sound's carry, the last frame drawn
 // (lastFrame), then the machine's
-enum { STATE_VERSION = 6, STATE_HEADER = 4 + 4 + 4 + 8 + 8,
+enum { STATE_VERSION = 7, STATE_HEADER = 4 + 4 + 4 + 8 + 8,
 	STATE_SIZE = STATE_HEADER + PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT * 4 };
 
 size_t pcktStateSize(const struct Pckt* p) {

@@ -522,10 +522,12 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
 84. **The Black-and-White Palette** maps the screen's greys from a dark to a light colour of our own choosing;
     the greys stay the console's.
 85. **The WonderSwan boot ROMs** are found by MAME's sizes and CRCs (`wswan.zip`, `wscolor.zip`). No dump of the
-    SwanCrystal's is listed with a CRC, so `swancrystal_boot.rom` is taken by its name and size alone. MAME's
+    SwanCrystal's is in MAME, so `swancrystal_boot.rom` is taken by its name, size and No-Intro's CRC. MAME's
     WonderSwan and WonderSwan Color boot ROMs were tried on 26 games and a Bandai test program (14
     black-and-white, 13 Color): the logo shows and each starts, with run-ahead and states repeating. The
-    SwanCrystal's hasn't been tried; without it the game starts at once.
+    SwanCrystal's, tried on the same 27 on a SwanCrystal, does the same. Without one the game starts at
+    once. The Bandai test program shows an EEPROM dump and gives ERROR when Start is pressed, on every
+    model; why is unknown (it may want hardware a retail console lacks).
 
 ## The Game Master (`src/gmaster`)
 
@@ -576,7 +578,18 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
     comes before its next look. A byte sent in the first moments of a frame that should reach a console
     still finishing the last frame comes at that console's next look instead (rare, and the same every
     time).
-100. **Separate's timing**: a byte comes in when RetroArch's netplay delivers it, a frame or more after a
-    real cable would, so games that time the cable tightly may give up; there's no exact mode like
-    arqGBA's yet.
-
+100. **Separate's timing**: Standard takes what comes when it next looks, keeping a burst as far apart as it
+    was sent; Exact follows arqGBA's: the console that sent last leads and tells how far it has got every
+    16 lookaheads, the other runs no further than that and takes what's sent at its tick; when the lead
+    passes, the old leader moves its link clock back to meet what arrives, so only the leader's side of
+    each exchange is late. Both sending at once, the host keeps the lead. A follower waits at most 60 ms
+    in a frame, then runs on and lines up again with the leader when it next hears it. Measured with two
+    consoles joined through a delaying socket at 60 fps: a Neo Geo Pocket game links with up to 4 ms each
+    way and not at 8; a Pokémon Mini game's infrared doesn't link at all, its pulses being far shorter
+    than a frame.
+101. **The Pokémon Mini's infrared** (pm.c): the LED (port bit 1 driven high) lights the other's receiver
+    256 CPU states later (the consoles look every 128); the receiver reads 1 on bit 0 while lit and not
+    disabled (bit 5 driven high), and interrupts (0x0F) as its output rises, including when it's turned on
+    under a lit LED. Its polarity, whether it sees its own LED, and bit 7 (which MAME reads as a mirror of
+    bit 0 and pm-dev-docs as a second transmitter) are unmeasured; MAME models no link. One game's linked
+    versus mode starts on both consoles.

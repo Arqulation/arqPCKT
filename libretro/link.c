@@ -1,24 +1,22 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#if !defined(_WIN32) && !defined(_GNU_SOURCE)
-#define _GNU_SOURCE // dladdr
-#endif
 #include "linkmodes.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "../src/link.h"
 #include "pckt.h"
 
 #if !defined(_WIN32)
-#include <dlfcn.h>
 #include <pthread.h>
 #include <sched.h>
-#include <unistd.h>
+#else
+#include <windows.h>
 #endif
 
 // Two consoles' link ports joined, the two ways arqGBA's Link Mode has:
@@ -120,7 +118,10 @@ static void togetherProgress(void* context, uint64_t tick) {
 	atomic_store_explicit(&here.shared->side[here.side].progress, tick, memory_order_release);
 }
 
+static void separateFrame(void);
+
 void linkFrameBegin(void) {
+	separateFrame();
 	if (here.shared) {
 		struct Side* const me = &here.shared->side[here.side];
 		atomic_store_explicit(&me->frame, atomic_load_explicit(&me->frame, memory_order_relaxed) + 1, memory_order_release);
@@ -144,67 +145,244 @@ RETRO_API void retro_arq_pckt_together(void* shared, unsigned side) {
 }
 
 // ---- Separate: RetroArch's netplay packets ----
+//
+// Each packet is something one console put on the cable, with the tick it named for it to arrive on (the
+// sender's own count), or with Exact timing, how far the sender has got. Two timings, as arqGBA's:
+//
+// Standard: each console runs at its own pace and takes what came when it next looks; what comes together
+// comes in as far apart as it was sent, so a burst isn't lost to overruns.
+//
+// Exact: whoever last put something on the cable leads, and the other follows just behind it, as far as
+// the leader says it has got, taking what it sends at the very tick it arrives, as on a real cable. When
+// the follower sends, the lead passes to it, and the old leader, which has run on ahead, moves its link
+// clock back to meet what arrives. Both sending at once, the host keeps the lead. The follower waits for
+// the leader, so the network's delay slows both: it wants a short ping. A follower kept waiting too long
+// in a frame (the other paused, or the network stalled) runs on, and lines up again with the leader when
+// it next hears it.
 
-enum { PACKET_BYTES = 3, INBOX = 256 };
+enum { PACKET_EVENT = 1, PACKET_GRANT, EVENT_BYTES = 24, GRANT_BYTES = 9, INBOX = 256 };
+// The longest a follower waits for the leader in a frame before running on alone
+static const int64_t FOLLOW_WAIT_NS = 60000000;
 
 static struct {
 	retro_environment_t environment;
 	retro_netpacket_send_t send;
 	retro_netpacket_poll_receive_t poll;
-	bool on, connected;
+	bool on, connected, host, exact;
 	uint16_t peer;
+	uint64_t lookahead, pollTicks, grantTicks;
 	struct PcktLinkEvent inbox[INBOX];
 	unsigned inHead, inTail;
 	uint64_t polledAt;
+	uint64_t now; // the last tick this console looked at the cable
+	// Standard: the last thing taken, the sender's tick it named and the tick it came in here
+	bool paced;
+	uint64_t pacedSent, pacedHere;
+	// Exact: link time = this console's tick - origin
+	bool aligned, leading, following;
+	uint64_t origin, granted, told;
+	uint16_t sentSeq, seenSeq;
+	int64_t waited; // this frame
 } net;
+
+static void put64(uint8_t* to, uint64_t value) {
+	for (int i = 0; i < 8; i++) {
+		to[i] = (uint8_t) (value >> 8 * i);
+	}
+}
+
+static uint64_t get64(const uint8_t* from) {
+	uint64_t value = 0;
+	for (int i = 0; i < 8; i++) {
+		value |= (uint64_t) from[i] << 8 * i;
+	}
+	return value;
+}
+
+static int64_t monotonicNs(void) {
+#if !defined(_WIN32)
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (int64_t) t.tv_sec * 1000000000 + t.tv_nsec;
+#else
+	return (int64_t) GetTickCount64() * 1000000;
+#endif
+}
+
+static uint64_t linkTime(uint64_t tick) {
+	return tick - net.origin;
+}
+
+static void netSendPacket(const uint8_t* packet, size_t size) {
+	if (net.send && net.connected) {
+		net.send(RETRO_NETPACKET_RELIABLE | RETRO_NETPACKET_FLUSH_HINT, packet, size, RETRO_NETPACKET_BROADCAST);
+	}
+}
 
 static void separateSend(void* context, uint64_t tick, const struct PcktLinkEvent* event) {
 	(void) context;
-	(void) tick;
-	if (!net.send || !net.connected) {
-		return;
+	net.now = tick;
+	uint8_t packet[EVENT_BYTES] = { PACKET_EVENT, event->kind, event->value, event->speed };
+	if (net.exact) {
+		if (!net.aligned) {
+			net.origin = tick;
+			net.aligned = true;
+		}
+		net.leading = true;
+		net.following = false;
+		net.told = linkTime(tick);
 	}
-	uint8_t const packet[PACKET_BYTES] = { event->kind, event->value, event->speed };
-	net.send(RETRO_NETPACKET_RELIABLE | RETRO_NETPACKET_FLUSH_HINT, packet, sizeof packet, RETRO_NETPACKET_BROADCAST);
+	++net.sentSeq;
+	packet[4] = (uint8_t) net.sentSeq;
+	packet[5] = (uint8_t) (net.sentSeq >> 8);
+	packet[6] = (uint8_t) net.seenSeq;
+	packet[7] = (uint8_t) (net.seenSeq >> 8);
+	put64(packet + 8, net.exact ? linkTime(event->arrive) : event->arrive);
+	put64(packet + 16, net.exact ? linkTime(tick) : tick);
+	netSendPacket(packet, sizeof packet);
+}
+
+static bool followerMayRun(uint64_t tick) {
+	return !net.following || linkTime(tick) < net.granted + net.lookahead ||
+		(net.inHead != net.inTail && net.inbox[net.inTail % INBOX].arrive <= linkTime(tick));
 }
 
 static bool separateReceive(void* context, uint64_t tick, bool listening, struct PcktLinkEvent* event) {
 	(void) context;
-	// Listening, look for packets now and then within the frame as well as between frames
-	if (listening && net.poll && net.inHead == net.inTail && tick - net.polledAt >= 64) {
+	if (tick < net.polledAt) {
+		net.polledAt = tick; // a state loaded
+	}
+	net.now = tick;
+	if (net.poll && (listening || net.exact) && tick - net.polledAt >= net.pollTicks) {
 		net.polledAt = tick;
 		net.poll();
+	}
+	if (net.exact && !followerMayRun(tick)) {
+		// Wait for the leader to get further, a while at most in a frame
+		int64_t const began = monotonicNs();
+		while (net.poll && !followerMayRun(tick) && net.connected && net.waited + monotonicNs() - began < FOLLOW_WAIT_NS) {
+			net.poll();
+#if !defined(_WIN32)
+			sched_yield();
+#endif
+		}
+		net.waited += monotonicNs() - began;
+		if (!followerMayRun(tick)) {
+			net.following = false; // run on, and line up again with what's heard next
+		}
 	}
 	if (net.inHead == net.inTail) {
 		return false;
 	}
-	*event = net.inbox[net.inTail++ % INBOX];
-	event->arrive = tick; // here now
+	struct PcktLinkEvent* const head = &net.inbox[net.inTail % INBOX];
+	if (net.exact) {
+		if (!net.aligned) {
+			net.origin = tick - head->arrive;
+			net.aligned = true;
+		}
+		if (head->arrive < linkTime(tick) && !net.leading) {
+			net.origin = tick - head->arrive; // the lead came back from behind: meet it
+		}
+		if (head->arrive > linkTime(tick)) {
+			return false;
+		}
+		*event = *head;
+		event->arrive = head->arrive < linkTime(tick) ? tick : head->arrive + net.origin;
+	} else {
+		// Keep the spacing a burst was sent with
+		uint64_t const due = net.paced && head->arrive > net.pacedSent ? net.pacedHere + (head->arrive - net.pacedSent) : 0;
+		if (due > tick) {
+			return false;
+		}
+		*event = *head;
+		event->arrive = due > net.now ? due : tick;
+		net.paced = true;
+		net.pacedSent = head->arrive;
+		net.pacedHere = event->arrive;
+	}
+	++net.inTail;
 	return true;
 }
 
 static void separateProgress(void* context, uint64_t tick) {
 	(void) context;
-	if (tick < net.polledAt) {
-		net.polledAt = tick; // a state loaded
+	if (!net.exact || !net.leading) {
+		return;
 	}
+	uint64_t const at = linkTime(tick);
+	if (at < net.told) {
+		net.told = at; // a state loaded
+	}
+	if (at - net.told >= net.grantTicks) {
+		net.told = at;
+		uint8_t packet[GRANT_BYTES] = { PACKET_GRANT };
+		put64(packet + 1, at);
+		netSendPacket(packet, sizeof packet);
+	}
+}
+
+static void separateFrame(void) {
+	net.waited = 0;
+}
+
+static void netReset(void) {
+	net.inHead = net.inTail = 0;
+	net.paced = net.aligned = net.leading = net.following = false;
+	net.granted = net.told = 0;
+	net.sentSeq = net.seenSeq = 0;
 }
 
 static void RETRO_CALLCONV netStart(uint16_t client, retro_netpacket_send_t send, retro_netpacket_poll_receive_t poll) {
 	net.send = send;
 	net.poll = poll;
-	net.connected = client != 0; // a player who joined has the host; the host waits for one
+	net.host = client == 0;
+	net.connected = !net.host; // a player who joined has the host; the host waits for one
 	net.peer = 0;
-	net.inHead = net.inTail = 0;
+	netReset();
+}
+
+// What the leader says: it has got this far, and anything more it sends arrives after
+static void heardLeader(uint64_t at) {
+	uint64_t const here = linkTime(net.now);
+	if (!net.aligned || !net.following || here > at + net.lookahead) {
+		net.origin = net.now - at; // line up with the leader
+		net.aligned = true;
+		net.granted = at;
+	}
+	net.leading = false;
+	net.following = true;
+	net.granted = at > net.granted ? at : net.granted;
 }
 
 static void RETRO_CALLCONV netReceive(const void* buffer, size_t size, uint16_t client) {
 	(void) client;
-	if (size != PACKET_BYTES || net.inHead - net.inTail >= INBOX) {
+	const uint8_t* const b = buffer;
+	if (size == GRANT_BYTES && b[0] == PACKET_GRANT) {
+		if (net.exact && !net.leading) {
+			heardLeader(get64(b + 1));
+		}
 		return;
 	}
-	const uint8_t* const b = buffer;
-	net.inbox[net.inHead++ % INBOX] = (struct PcktLinkEvent) { 0, b[0], b[1], b[2] };
+	if (size != EVENT_BYTES || b[0] != PACKET_EVENT || net.inHead - net.inTail >= INBOX) {
+		return;
+	}
+	uint16_t const seq = (uint16_t) (b[4] | b[5] << 8), saw = (uint16_t) (b[6] | b[7] << 8);
+	net.seenSeq = seq;
+	uint64_t const arrive = get64(b + 8), sent = get64(b + 16);
+	if (net.exact) {
+		bool const crossed = saw != net.sentSeq; // sent before it heard this console's last
+		if (!(net.leading && crossed && net.host)) {
+			bool const wasLeading = net.leading;
+			net.leading = false;
+			if (!net.aligned || !wasLeading) {
+				heardLeader(sent);
+			} else {
+				net.following = true;
+				net.granted = sent; // the lead passes back; the link clock meets it as the byte comes in
+			}
+		}
+	}
+	net.inbox[net.inHead++ % INBOX] = (struct PcktLinkEvent) { arrive, b[1], b[2], b[3] };
 }
 
 static void RETRO_CALLCONV netStop(void) {
@@ -220,19 +398,27 @@ static bool RETRO_CALLCONV netConnected(uint16_t client) {
 	}
 	net.connected = true;
 	net.peer = client;
+	netReset();
 	return true;
 }
 
 static void RETRO_CALLCONV netDisconnected(uint16_t client) {
 	if (client == net.peer) {
 		net.connected = false;
+		netReset();
 	}
 }
 
-void linkSeparate(retro_environment_t environment, bool on) {
+void linkSeparate(retro_environment_t environment, bool on, bool exact, uint64_t lookahead) {
 	static const struct retro_netpacket_callback callbacks = {
-		netStart, netReceive, netStop, NULL, netConnected, netDisconnected, "arqPCKT link 1",
+		netStart, netReceive, netStop, NULL, netConnected, netDisconnected, "arqPCKT link 2",
 	};
+	if (on) {
+		net.exact = exact;
+		net.lookahead = lookahead;
+		net.pollTicks = lookahead * 8;
+		net.grantTicks = lookahead * 16;
+	}
 	if (on == net.on) {
 		return;
 	}
@@ -250,11 +436,33 @@ void linkSeparate(retro_environment_t environment, bool on) {
 }
 
 // ---- Together: the second copy ----
+//
+// The build links a second copy of the whole core into the library (pair.o: CMakeLists.txt and
+// scripts/pair.cmake), every name in it its own but its libretro functions, which are renamed arqpair_retro_*.
+// So both consoles are in one library, and the standalone app has Together too.
 
-#if !defined(_WIN32)
+#if defined(ARQ_PCKT_PAIR)
+#define PAIR_FUNCTIONS(X) \
+	X(void, set_environment, (retro_environment_t)) \
+	X(void, set_video_refresh, (retro_video_refresh_t)) \
+	X(void, set_audio_sample, (retro_audio_sample_t)) \
+	X(void, set_audio_sample_batch, (retro_audio_sample_batch_t)) \
+	X(void, set_input_poll, (retro_input_poll_t)) \
+	X(void, set_input_state, (retro_input_state_t)) \
+	X(void, init, (void)) \
+	X(void, deinit, (void)) \
+	X(bool, load_game, (const struct retro_game_info*)) \
+	X(void, unload_game, (void)) \
+	X(void, run, (void)) \
+	X(void, reset, (void)) \
+	X(size_t, serialize_size, (void)) \
+	X(bool, serialize, (void*, size_t)) \
+	X(bool, unserialize, (const void*, size_t)) \
+	X(void, arq_pckt_together, (void*, unsigned))
+#define PAIR_DECLARE(type, name, args) type arqpair_retro_##name args;
+PAIR_FUNCTIONS(PAIR_DECLARE)
+
 static struct {
-	void* lib;
-	char libPath[1024 + 64];
 	void (*setEnvironment)(retro_environment_t);
 	void (*setVideo)(retro_video_refresh_t);
 	void (*setAudio)(retro_audio_sample_t);
@@ -405,11 +613,6 @@ void togetherStop(void) {
 		pair.deinit();
 		pair.running = false;
 	}
-	if (pair.lib) {
-		dlclose(pair.lib);
-		pair.lib = NULL;
-		unlink(pair.libPath);
-	}
 	if (here.shared == &pair.shared) {
 		retro_arq_pckt_together(NULL, 0);
 	}
@@ -418,87 +621,26 @@ void togetherStop(void) {
 	pair.w = pair.h = 0;
 }
 
-static bool copyFile(const char* from, const char* to) {
-	FILE* const in = fopen(from, "rb");
-	FILE* const out = in ? fopen(to, "wb") : NULL;
-	bool ok = in && out;
-	char buffer[65536];
-	size_t n;
-	while (ok && (n = fread(buffer, 1, sizeof buffer, in)) > 0) {
-		ok = fwrite(buffer, 1, n, out) == n;
-	}
-	if (in) {
-		fclose(in);
-	}
-	if (out && fclose(out) != 0) {
-		ok = false;
-	}
-	return ok;
-}
-
 bool togetherStart(retro_environment_t environment, const struct retro_game_info* game, const char* saveDir,
 	uint64_t lookahead, char* error, size_t errorSize) {
-	Dl_info self;
-	if (!dladdr((void*) retro_run, &self) || !self.dli_fname) {
-		snprintf(error, errorSize, "can't find this core's library");
-		return false;
-	}
-	if (!strstr(self.dli_fname, ".so") && !strstr(self.dli_fname, ".dylib")) {
-		snprintf(error, errorSize, "it needs the libretro core (a standalone app can't load a second copy of itself)");
-		return false;
-	}
 	pair.environment = environment;
 	snprintf(pair.saveDir, sizeof pair.saveDir, "%s", saveDir);
-	// A copy of the library, somewhere it can be loaded from: a temporary folder, or beside the core
-	// (Android's cores are in the app's own storage, where libraries load)
-	char coreDir[1024];
-	snprintf(coreDir, sizeof coreDir, "%s", self.dli_fname);
-	char* const slash = strrchr(coreDir, '/');
-	if (slash) {
-		*slash = 0;
-	}
-	const char* const places[] = { getenv("TMPDIR"), "/tmp", slash ? coreDir : NULL, saveDir };
-	for (size_t i = 0; i < sizeof places / sizeof *places && !pair.lib; ++i) {
-		if (!places[i] || !*places[i]) {
-			continue;
-		}
-		snprintf(pair.libPath, sizeof pair.libPath, "%s/arqpckt-together-%ld.so", places[i], (long) getpid());
-		if (copyFile(self.dli_fname, pair.libPath)) {
-			pair.lib = dlopen(pair.libPath, RTLD_NOW | RTLD_LOCAL);
-			if (!pair.lib) {
-				unlink(pair.libPath);
-			}
-		}
-	}
-	if (!pair.lib) {
-		snprintf(error, errorSize, "can't load a second copy of the core");
-		return false;
-	}
-#define PAIR_FUNCTION(field, name) *(void**) &pair.field = dlsym(pair.lib, name)
-	PAIR_FUNCTION(setEnvironment, "retro_set_environment");
-	PAIR_FUNCTION(setVideo, "retro_set_video_refresh");
-	PAIR_FUNCTION(setAudio, "retro_set_audio_sample");
-	PAIR_FUNCTION(setAudioBatch, "retro_set_audio_sample_batch");
-	PAIR_FUNCTION(setPoll, "retro_set_input_poll");
-	PAIR_FUNCTION(setInput, "retro_set_input_state");
-	PAIR_FUNCTION(init, "retro_init");
-	PAIR_FUNCTION(deinit, "retro_deinit");
-	PAIR_FUNCTION(load, "retro_load_game");
-	PAIR_FUNCTION(unload, "retro_unload_game");
-	PAIR_FUNCTION(run, "retro_run");
-	PAIR_FUNCTION(reset, "retro_reset");
-	PAIR_FUNCTION(stateSize, "retro_serialize_size");
-	PAIR_FUNCTION(save, "retro_serialize");
-	PAIR_FUNCTION(restore, "retro_unserialize");
-	PAIR_FUNCTION(attach, "retro_arq_pckt_together");
-#undef PAIR_FUNCTION
-	if (!pair.setEnvironment || !pair.setVideo || !pair.setAudio || !pair.setAudioBatch || !pair.setPoll ||
-		!pair.setInput || !pair.init || !pair.deinit || !pair.load || !pair.unload || !pair.run || !pair.reset ||
-		!pair.stateSize || !pair.save || !pair.restore || !pair.attach) {
-		togetherStop();
-		snprintf(error, errorSize, "the core's copy lacks a function");
-		return false;
-	}
+	pair.setEnvironment = arqpair_retro_set_environment;
+	pair.setVideo = arqpair_retro_set_video_refresh;
+	pair.setAudio = arqpair_retro_set_audio_sample;
+	pair.setAudioBatch = arqpair_retro_set_audio_sample_batch;
+	pair.setPoll = arqpair_retro_set_input_poll;
+	pair.setInput = arqpair_retro_set_input_state;
+	pair.init = arqpair_retro_init;
+	pair.deinit = arqpair_retro_deinit;
+	pair.load = arqpair_retro_load_game;
+	pair.unload = arqpair_retro_unload_game;
+	pair.run = arqpair_retro_run;
+	pair.reset = arqpair_retro_reset;
+	pair.stateSize = arqpair_retro_serialize_size;
+	pair.save = arqpair_retro_serialize;
+	pair.restore = arqpair_retro_unserialize;
+	pair.attach = arqpair_retro_arq_pckt_together;
 	resetShared();
 	pair.shared.lookahead = lookahead;
 	pair.setEnvironment(pairEnvironment);
@@ -631,7 +773,7 @@ bool togetherStart(retro_environment_t environment, const struct retro_game_info
 	(void) game;
 	(void) saveDir;
 	(void) lookahead;
-	snprintf(error, errorSize, "Together isn't in Windows builds yet");
+	snprintf(error, errorSize, "this build has no second console");
 	return false;
 }
 bool togetherRunning(void) {

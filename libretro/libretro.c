@@ -82,9 +82,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The Pokemon mini's rumble motor runs the controller's rumble.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_pckt_link_mode", "Link Mode", NULL,
-		"Two consoles joined by the link cable, for games two play. Together: both consoles on every device, "
+		"Two consoles joined by the link cable (the Pokemon mini's infrared), for games two play. Together: both consoles on every device, "
 		"player 2's controller on the second (for two on one device, or RetroArch's netplay, which then keeps "
-		"them in step). Separate: one console on each device, joined through RetroArch's netplay. Player 2's "
+		"them in step). Separate: one console on each device, joined through RetroArch's netplay (not for the "
+		"Pokemon mini, whose infrared is too quick for it). Player 2's "
 		"saves are in arqPCKT Together in the save folder. Applies on Restart.",
 		NULL, "link", { { "off", "Off" }, { "together", "Together" }, { "separate", "Separate" }, { NULL, NULL } },
 		"off" },
@@ -93,6 +94,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"shown.",
 		NULL, "link", { { "side", "Side by Side" }, { "stacked", "Top and Bottom" }, { "player1", "Player 1 Only" },
 		{ "player2", "Player 2 Only" }, { NULL, NULL } }, "side" },
+	{ "arq_pckt_link_timing", "Separate Timing", NULL,
+		"With Link Mode Separate. Standard: each console runs at its own pace, and what one sends comes in "
+		"when the network brings it, a frame or more late. Exact: the console that sent last leads and the "
+		"other keeps just behind it, so what's sent comes in exactly when a real cable would bring it; the "
+		"network's delay slows both, so it wants a short ping. Both players should pick the same. Applies on "
+		"Restart.",
+		NULL, "link", { { "standard", "Standard" }, { "exact", "Exact" }, { NULL, NULL } }, "standard" },
 	{ "arq_pckt_eeprom", "Pokemon Mini EEPROM", "EEPROM",
 		"Per Game: each Pokemon mini game keeps its own save. Shared: one EEPROM for every game, as the "
 		"console has, so the clock set in one game holds in all, and like the console's it has room for only a "
@@ -416,6 +424,7 @@ static void showOptions(void) {
 		{ "arq_pckt_eeprom", pokemonMini },
 		{ "arq_pckt_link_mode", pcktHasLink(system) },
 		{ "arq_pckt_link_screens", togetherRunning() },
+		{ "arq_pckt_link_timing", pcktHasLink(system) },
 	};
 	for (size_t i = 0; i < sizeof shown / sizeof *shown; i++) {
 		struct retro_core_option_display display = { shown[i].key, shown[i].shown };
@@ -556,6 +565,8 @@ static const struct Button gamecomButtons[] = {
 static const struct Button* buttons;
 static size_t buttonCount;
 
+static void describeButtons(unsigned players);
+
 static void setButtons(enum PcktSystem system) {
 	buttons = NULL;
 	buttonCount = 0;
@@ -578,10 +589,17 @@ static void setButtons(enum PcktSystem system) {
 		buttons = gamecomButtons;
 		buttonCount = sizeof gamecomButtons / sizeof *gamecomButtons;
 	}
-	struct retro_input_descriptor descriptors[16];
+	describeButtons(1);
+}
+
+// The buttons named for RetroArch's remapping: player 1's, and with Link Mode Together player 2's too
+static void describeButtons(unsigned players) {
+	struct retro_input_descriptor descriptors[2 * 16 + 1];
 	size_t n = 0;
-	for (size_t i = 0; i < buttonCount; i++) {
-		descriptors[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, buttons[i].name };
+	for (unsigned port = 0; port < players; port++) {
+		for (size_t i = 0; i < buttonCount && i < 16; i++) {
+			descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, buttons[i].name };
+		}
 	}
 	descriptors[n] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
 	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, descriptors);
@@ -675,9 +693,9 @@ void retro_run(void) {
 	pcktSetTime(&pckt, (int64_t) time(NULL));
 	linkFrameBegin();
 	if (togetherRunning()) {
-		int16_t second[16];
-		for (unsigned id = 0; id < 16; id++) {
-			second[id] = input_state_cb(1, RETRO_DEVICE_JOYPAD, 0, id);
+		int16_t second[16] = { 0 }; // the system's buttons, as player 2 holds them
+		for (size_t i = 0; i < buttonCount; i++) {
+			second[buttons[i].id] = input_state_cb(1, RETRO_DEVICE_JOYPAD, 0, buttons[i].id);
 		}
 		togetherFrameStart(second);
 	}
@@ -830,7 +848,8 @@ static void linkStart(const struct retro_game_info* game) {
 		return;
 	}
 	if (optionIs(environ_cb, "arq_pckt_link_mode", "separate")) {
-		linkSeparate(environ_cb, true);
+		linkSeparate(environ_cb, true, optionIs(environ_cb, "arq_pckt_link_timing", "exact"),
+			pcktLinkLookahead(pckt.system));
 		return;
 	}
 	const char* saves = NULL;
@@ -938,6 +957,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 	rotationShown = 0;
 	showRotation();
 	linkStart(game);
+	if (togetherRunning()) {
+		describeButtons(2);
+	}
 	showOptions();
 	return true;
 }
@@ -956,7 +978,7 @@ void retro_unload_game(void) {
 		sharedWrite(true);
 		consoleWrite();
 		togetherStop();
-		linkSeparate(environ_cb, false);
+		linkSeparate(environ_cb, false, false, 0);
 		pcktUnload(&pckt);
 		loaded = false;
 	}

@@ -50,6 +50,6 @@
    starts every game in MAME's list, with picture and sound; run-ahead and states repeat.
 8. The link cable, for games two play, as arqGBA's Link Mode: Together (both consoles on each device, for
    one device or RetroArch's netplay, exact) and Separate (one console each, through netplay's packets).
-   **Done for the WonderSwans and Neo Geo Pockets**; not yet the Pokémon Mini's infrared or the Game.com's
-   cable.
+   **Done for the WonderSwans and Neo Geo Pockets**, with Separate's Exact timing, and the Pokémon Mini's
+   infrared (Together only); not yet the Game.com's cable (no datasheet on disk).
 9. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.

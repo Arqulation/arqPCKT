@@ -52,19 +52,25 @@ Save states and run-ahead work on every system.
 
 ## Playing together
 
-The WonderSwans' and Neo Geo Pockets' link cable joins two consoles for games two play (Link > Link
-Mode, then Restart):
+The WonderSwans' and Neo Geo Pockets' link cable, and the Pokémon Mini's infrared, join two consoles for
+games two play (Link > Link Mode, then Restart):
 
 - **Together**: both consoles run on each device, side by side or as Screen Layout has them, player 2's
   controller on the second. Two can play on one device, or over RetroArch's netplay, which keeps both
   consoles in step on both devices (run-ahead and save states work too). Player 2's saves are in
-  `arqPCKT Together` in the save folder.
+  `arqPCKT Together` in the save folder. The standalone app has it too.
 - **Separate**: each device runs its own console in RetroArch's netplay (host one, join from the
   other), and the cable runs through the netplay connection. Each player keeps their own saves.
+  Separate Timing picks how:
+  - Standard: each console runs at its own pace, and what one sends comes in a frame or more late.
+    Games that wait patiently for each other work; games that time the cable tightly don't connect.
+  - Exact: the console that sent last leads and the other keeps just behind it, so what's sent comes in
+    exactly when a real cable would bring it. The network's delay slows both, so it wants a short ping:
+    a Neo Geo Pocket game that won't connect with Standard links with up to about 8 ms of ping, and gives
+    up at 16. Both players should pick the same.
 
-Together needs the libretro core on Linux, Android or macOS; the standalone app and Windows builds
-don't have it yet. The Pocket Challenge V2 has no link port, and the Pokémon Mini's infrared, the Game
-Master and the Game.com have no link yet.
+The Pokémon Mini's infrared flashes far faster than a frame, so its games link only Together. The
+Pocket Challenge V2 has no link port, and the Game Master and the Game.com have no link yet.
 
 ## Controls
 
