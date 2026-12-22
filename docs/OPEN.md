@@ -12,9 +12,10 @@ The sources:
   clocks, chapter 1's differences from the V30HL and V30MX, chapter 5's interrupts.
 - **The wiki**: the WSdev wiki's V30MZ pages (ws.nesdev.org, CC0), which mark with (!) where they
   differ from NEC's datasheet. The unmarked counts are NEC's.
-- **FluBBa's CPU test**: WSCpuTest 0.7.1, which passes on real hardware. It is run here headless
+- **FluBBa's CPU test**: WSCpuTest 0.7.6, which passes on real hardware. It is run here headless
   against the core, as a WonderSwan Color and as a mono WonderSwan.
-- **FluBBa's timing test**: WSTimingTest 0.2.0's notes.
+- **FluBBa's timing test**: WSTimingTest 0.4.0, whose results are his WonderSwan Color's, and its
+  notes. Run here the same way (entry 103).
 - **asie's ws-test-suite** (MIT): CPU tests for prefixes, interrupt timing and 80186 quirks.
 - **SingleStepTests' 8086 v2_minimal** (MIT): taken on a real 8086, not a V30MZ. It is evidence
   only where NEC gives the two chips alike, and a hint elsewhere.
@@ -28,9 +29,9 @@ refilled after a branch to an even address, on a 16-bit bus of 1 clock.
 
 ### Where the tests agree with the core
 
-- **FluBBa's CPU test** passes on all of its values, as a Color and as a mono WonderSwan: logic,
-  arithmetic, the rotates and shifts, BCD, the multiplies, the divides, AAM and AAD, BOUND, the
-  trap, the jumps, the stack and the undefined opcodes it checks.
+- **FluBBa's CPU test** passes on all of its values but the far call and far jump through a register
+  (entry 102), as a WonderSwan Color: logic, arithmetic, the rotates and shifts, BCD, the multiplies, the
+  divides, AAM and AAD, BOUND, the trap, the jumps, the stack and the other undefined opcodes it checks.
 - **asie's interrupt-timing and 80186-quirk tests**: the core does what each expects. v30test checks
   the interrupt cases.
 - **SingleStepTests' 8086 tests**: 6,803 of 6,827 agree once the documented 8086 differences are put
@@ -53,8 +54,8 @@ From FluBBa's CPU test, which passes on the chip (and which ares fails):
 19. **Divide flags**:
     - AC, P and S are cleared, and Z is set when the remainder is 0 and the quotient's bit 0 is set.
     - In a signed 16/8 divide, P, Z and S come from the quotient instead.
-    - CY and V are cleared, but an unsigned 16/8 divide, and a signed one's divide error, give back
-      the last multiply's CY and V (entry 27).
+    - CY and V are the last multiply's of the divide's size (entry 27), but a signed 16/8 divide
+      without an error clears them.
     - A divide error sets them before the interrupt pushes them; Z there is entry 26.
 
     ares left every flag as it was.
@@ -70,7 +71,21 @@ From FluBBa's CPU test, which passes on the chip (and which ares fails):
 25. **A quotient of -128 or -32768 is a divide error**, as on the 8086 (FluBBa's model of the signed
     divides, and SingleStepTests). ares took 0x80 and 0x8000 as quotients.
 
-From NEC's manual, with no hardware measurement yet:
+26. **Z after a divide error** depends on the dividend's top bits, on the numbers' sizes without their
+    signs: those above the last 2 (unsigned) or 4 (signed) quotient bits' worth of divisor. It is set
+    where they are an odd multiple of the divisor, or of the divisor less 2^8 (16/8) or 2^16 (32/16);
+    divided by 0, where the divisor's width of them is 0. FluBBa's README lists the cases one by one; the
+    core's rule gives the same as the list for every 16/8 pair and for 60 million 32/16 ones. ares left Z.
+27. **The CY and V a divide gives back** are kept for each size: an 8 x 8 multiply's for the 16/8 divides
+    and AAM by 0, a 16 x 16 one's (IMUL with an immediate too) for the 32/16 ones. AAD's multiply is kept
+    as a 16 x 16 one, carrying from 0x8000 up.
+104. **Repeated string instructions**: 5 clocks, and each step 6 (INM, OUTM, LDM, STM), 7 (MOVBK), 9 (CMPM)
+    or 10 (CMPBK), as NEC's Appendix A has them and FluBBa's timing test measures. NEC gives REPNE CMPBK 9
+    a step, where the chip takes 10. Before an instruction that doesn't repeat, a repeat prefix takes
+    nothing (the same test). ares took 4 for the prefix always, and 3 to 6 a step.
+
+From NEC's manual. FluBBa's timing test has measured some of them since, and gives ares's counts for 4, 6,
+10 and most of 7 (entry 103):
 
 1. **Opcode 0x82** acts as 0x80, a byte operation on a byte immediate: NEC's encoding (1000 00sW,
    then imm8 or imm16) and the 8086 (all 9 SingleStepTests where the two differed). ares handed the
@@ -108,16 +123,15 @@ From NEC's manual, with no hardware measurement yet:
       kinds.
     - asie's prefix test expects a return to the first of 9 prefixes.
     - ares goes back by the number of prefix bytes, however many.
-26. **Z after a divide error**. FluBBa's test doesn't check it ("set in some weird way", his
-    README). The core leaves it as it was, as ares did.
-27. **What the kept CY and V of a multiply are**. FluBBa's test sets them with a multiply just
-    before each 16/8 divide, so it shows only that MUL and IMUL set them. Open:
-    - whether AAD's multiply sets them (the core's does, as AAD multiplies with MULU);
-    - whether anything else changes them, a 32/16 divide for one;
-    - what they are at power-on (the core: clear).
+105. **The kept CY and V at power-on**, and whether anything but a multiply changes them. The core clears
+    them, and changes them nowhere else. (Which multiplies set them is settled: 27, Decided.)
 28. **AAM by 0's Z**. FluBBa's test, which passes on the chip, expects Z when AL is below 0x40; his
     README says Z is set when AL is above 0x3F. The core follows the test. (The 8086, which sets P
     there, can't settle it.)
+
+102. **The far call and far jump through a register** (FF /3 and FF /5 with mod 3), undefined. FluBBa's
+    CPU test finds them reading their target from memory, at an address the register forms make (BW + AW
+    for FF D8), as LEA, LDS and LES do. The core takes the register for the offset.
 
 ### Clocks
 
@@ -141,6 +155,22 @@ From NEC's manual, with no hardware measurement yet:
     timing notes measure 2 for most instructions, and 1 for LEA, LDS, LES and POP of a word.
 18. **An address register changed by the instruction before** adds 1 clock (NEC, Appendix A note
     3: not for LEA, and not between PUSHes or POPs). The core doesn't model it.
+
+103. **FluBBa's timing test**: 358 of its 407 rows match his WonderSwan Color, and he allows a result to be
+    one off on a console too. A row times 1,000 runs, about 4 lines a clock. The rows that don't match:
+    - **POPA, LEAVE, JMP m16 and BOUND in range**: the console takes a clock more, 9, 3, 6 and 14; **CALL
+      rel16, ptr16:16, m16 and m16:16**: a clock less, 4, 9, 5 and 11. All but the last two are ares's
+      counts, which the core left for NEC's (Decided, 4, 6, 7 and 10), so the two sources disagree.
+    - **IN and OUT through DW**: 5, the wiki's count (entry 11).
+    - **Addresses from two registers**: a clock more (entry 17), 17 rows; and one where the register was
+      changed just before (entry 18).
+    - **LDS, LES and LEA with a register operand**: a clock less.
+    - **BOUND with a register operand** (62 D7), undefined: the console finds its bounds at the address LEA
+      makes of it, in range; the core takes the register for them, and takes the interrupt.
+    - **Interrupts** (INT 3, INT imm8, CHKIND's, BRKV's, AAM's and the divides', the trap, the serial
+      interrupt) and **HLT**: 1 to 3 clocks either way (entry 9), but for a 32/16 divide's error, 4 and 6
+      fewer than the core's.
+    - **A short loop, AAA**: 31 lines, not 27; and one line off.
 
 ## The WonderSwan machine (`src/ws`, ported from ares)
 
