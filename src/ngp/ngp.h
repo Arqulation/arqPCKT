@@ -288,6 +288,7 @@ struct Ngp {
 
 	// Not in a state
 	uint8_t* bios;          // 64 KiB, the BIOS (writable, as ares's: the fast boot patches it)
+	bool openBios;          // it's arqPCKT's own
 	uint8_t* flash[2];      // the cartridge's chips' contents (in a state too, after the machine)
 	uint8_t* rom;           // the cartridge's flash, both chips' contents back to back, as the game left it
 	size_t romSize;
@@ -349,8 +350,10 @@ extern struct Ngp ngp;
 // The game (both chips' contents back to back) and the BIOS are copied, the game onto the smallest
 // cartridge that holds it (ares's loader: 4, 8 or 16 Mbit, or 16 and 4, 8 or 16), or a dump known to be
 // shorter than its cartridge onto that cartridge's size, the rest erased. False
-// for a BIOS that isn't 64 KiB or a game that is empty or larger than 32 Mbit.
-bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t romSize, const uint8_t* bios, size_t biosSize);
+// for a BIOS that isn't 64 KiB or a game that is empty or larger than 32 Mbit. openBios: the BIOS is
+// arqPCKT's own (bios/ngp.s), not the console's.
+bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t romSize, const uint8_t* bios, size_t biosSize,
+	bool openBios);
 void ngpUnload(void);
 void ngpPower(void);
 // A frame with these buttons held: the picture is in ngp.picture and the sound in ngp.sound

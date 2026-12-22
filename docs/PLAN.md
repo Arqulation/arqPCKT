@@ -52,4 +52,6 @@
    one device or RetroArch's netplay, exact) and Separate (one console each, through netplay's packets).
    **Done for the WonderSwans and Neo Geo Pockets**, with Separate's Exact timing, and the Pokémon Mini's
    infrared (Together only); not yet the Game.com's cable (no datasheet on disk).
-9. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.
+9. Open BIOSes for the Neo Geo Pockets and the Pokémon Mini, for a player without the consoles' (bios/).
+   **Running** on free programs; no game sold for the consoles has been tried on them yet.
+10. Options as Arqulators' docs/OPTIONS.md lays them out, timing on ARM handhelds, then releases.

@@ -12,10 +12,11 @@ MAME's drivers do. Where arqPCKT does what ares or MAME doesn't, it is listed in
 
 - **Your own games.** arqPCKT comes with no games and doesn't download any. Play only games you own,
   dumped from your own cartridges or bought legally. arqPCKT doesn't support or promote piracy.
-- **Nothing is shared in netplay.** Each player needs their own copy of the game and of the BIOS.
+- **Nothing is shared in netplay.** Each player needs their own copy of the game, and of the BIOS where
+  arqPCKT has none of its own.
 - **Independent.** arqPCKT is not affiliated with or endorsed by Bandai, Benesse, SNK, Nintendo, The
   Pokémon Company, Hartung or Tiger Electronics. Their systems' names are their owners' trademarks, and
-  the BIOS files are their owners' copyright.
+  the BIOS files are their owners' copyright. arqPCKT's open BIOSes hold nothing of them.
 
 ## What it opens
 
@@ -23,9 +24,9 @@ MAME's drivers do. Where arqPCKT does what ares or MAME doesn't, it is listed in
 | --- | --- | --- |
 | WonderSwan, WonderSwan Color, SwanCrystal | `.ws`, `.wsc` | None needed |
 | Pocket Challenge V2 | `.pc2` | None needed |
-| Neo Geo Pocket | `.ngp` | `ngp_bios.ngp`, or in `ngp.zip` |
-| Neo Geo Pocket Color | `.ngc`, `.npc` | `ngpcbios.rom`, or in `ngpc.zip` or `ngp.zip` |
-| Pokémon Mini | `.min` | `bios.min`, or in `pokemini.zip` |
+| Neo Geo Pocket | `.ngp` | `ngp_bios.ngp`, or in `ngp.zip`; or none |
+| Neo Geo Pocket Color | `.ngc`, `.npc` | `ngpcbios.rom`, or in `ngpc.zip` or `ngp.zip`; or none |
+| Pokémon Mini | `.min` | `bios.min`, or in `pokemini.zip`; or none |
 | Game Master | `.bin` | `gmaster.zip` (`d78c11agf_e19.u1`) |
 | Game.com | `.tgc` | `gamecom.zip` (`internal.bin` and `external.bin`), or both loose |
 
@@ -33,13 +34,20 @@ A BIOS file is found by its size and CRC, so in a .zip it may have any name (MAM
 inside `.zip` and `.7z` archives open too. A WonderSwan game starts at once, from what the console's
 boot ROM leaves when it hands over; no boot ROM is needed.
 
+The Neo Geo Pockets and the Pokémon Mini start without a BIOS file too, on arqPCKT's own open BIOS
+([bios/](bios/README.md)). The console's own is the surer choice, and is used when it's there (System >
+BIOS picks the open one all the same): the open one shows no logo, its font is its own, and *Metal Slug
+2nd Mission* is reported to want the original. Hold Start as a Neo Geo Pocket game starts to set the
+language and the clock. A save state goes on only with the BIOS it was made with; the games' own saves work
+with either.
+
 ## Options
 
 The menu shows only the options for the system being played. On 64-bit ARM the Neo Geo Pockets' CPU
 runs on a recompiler (System > CPU Emulation; Interpreter gives the same timing and results, slower).
 Save states and run-ahead work on every system.
 
-- **System**: CPU Emulation; WonderSwan Model (each game on its own console, or every one on a WonderSwan
+- **System**: CPU Emulation; BIOS (the console's own, or arqPCKT's open one); WonderSwan Model (each game on its own console, or every one on a WonderSwan
   Color or SwanCrystal); WonderSwan Boot ROM (MAME's `wswan.zip` or `wscolor.zip`, or
   `swancrystal_boot.rom`, in the system folder); Neo Geo Pocket Model (black-and-white games on a Color);
   Console Memory (what the console's battery keeps between games: a WonderSwan's owner and settings, a
@@ -146,7 +154,8 @@ hooks (`app/`):
 ## Diagnostics
 
 `pcktrun <game> <frames> [picture.ppm]` runs a game headless and prints a CRC of each frame's picture
-and of all the sound; `PCKT_BIOS=<folder>` gives it the BIOS files under MAME's names. `coretest <core>
+and of all the sound; `PCKT_BIOS=<folder>` gives it the BIOS files under MAME's names (without it, the open
+BIOSes run). `openbiostest tests` checks the open BIOSes' calls. `coretest <core>
 <game>` drives any libretro core and checks that a save state taken and loaded again replays the same
 picture and sound; its variables are listed at the top of `tests/coretest.c`.
 
@@ -170,6 +179,6 @@ Distributed under the GNU General Public License, version 2 or (at your option) 
 
 | Part | License |
 | --- | --- |
-| `src/`, `libretro/`, `tests/`, `app/`, `app.cmake` | GPL-2.0-or-later |
+| `src/`, `bios/`, `libretro/`, `tests/`, `app/`, `app.cmake` | GPL-2.0-or-later |
 | Code ported from ares, as it comes | GPL-2.0-or-later, and ares's ISC license (`LICENSES/ISC-ares.txt`) |
 | `arqulators/` | Arqulators' own (see its README) |

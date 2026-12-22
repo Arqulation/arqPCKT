@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Magnominus
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Builds arqPCKT's open BIOSes: bios/pokemini.min from pokemini.s, and src/openbios-pokemini.c, the image as C that
-is built into the core. python3 bios/build.py; with --check, only says whether what's there is up to date."""
+"""Builds arqPCKT's open BIOSes: bios/pokemini.min from pokemini.s and bios/ngp.rom from ngp.s, and each
+image as C in src/, which is built into the core. python3 bios/build.py; with --check, only says whether what's there is up to date."""
 import pathlib
 import sys
 
@@ -11,16 +11,20 @@ here = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(here))
 import asm  # noqa: E402
 import s1c88  # noqa: E402
+import tlcs900  # noqa: E402
 
 BIOSES = [
     ("pokemini.s", s1c88.cpu, 0x000000, 0x1000, "pokemini.min", "openbios-pokemini.c", "openBiosPokemonMini",
      "arqPCKT's open Pokemon mini BIOS"),
+    ("ngp.s", tlcs900.cpu, 0xFF0000, 0x10000, "ngp.rom", "openbios-ngp.c", "openBiosNeoGeoPocket",
+     "arqPCKT's open Neo Geo Pocket and Neo Geo Pocket Color BIOS"),
 ]
 
 
 # The programs that try them (tests/openbiostest.c)
 TESTS = [
     ("openbios-pokemini.s", s1c88.cpu, 0x000000, 0x4000, "openbios-pokemini.min"),
+    ("openbios-ngp.s", tlcs900.cpu, 0x200000, 0x1000, "openbios-ngp.ngc"),
 ]
 
 

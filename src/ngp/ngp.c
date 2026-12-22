@@ -167,7 +167,7 @@ static uint32_t crc32Of(const uint8_t* data, size_t size) {
 	return ~crc;
 }
 
-bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t fileSize, const uint8_t* bios, size_t biosSize) {
+bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t fileSize, const uint8_t* bios, size_t biosSize, bool openBios) {
 	ngpUnload();
 	size_t romSize = cartridgeSize(fileSize);
 	for (unsigned i = 0; i < sizeof shortDumps / sizeof *shortDumps; i++) {
@@ -193,6 +193,7 @@ bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t fileSize, const uin
 	memcpy(ngp.dump, ngp.rom, romSize);
 	ngp.flashChanges = 0;
 	memcpy(ngp.bios, bios, 0x10000);
+	ngp.openBios = openBios;
 	ngp.romSize = romSize;
 
 	memset(&M, 0, sizeof M);
@@ -236,8 +237,11 @@ void ngpUnload(void) {
 void ngpPower(void) {
 	ngpSpinReset();
 	ngpJitFlush();
-	// The BIOS's boot animation: a return in its place with Fast Boot, else the BIOS's own "ld"
-	ngp.bios[M.model == NGP_COLOR ? 0x530c : 0x4618] = ngp.fastBoot ? 0x0e : 0xf1;
+	// The BIOS's boot animation: a return in its place with Fast Boot, else the BIOS's own "ld". The open BIOS
+	// has none
+	if (!ngp.openBios) {
+		ngp.bios[M.model == NGP_COLOR ? 0x530c : 0x4618] = ngp.fastBoot ? 0x0e : 0xf1;
+	}
 	ngpFlashPower();
 	ngpCpuPower();
 	ngpApuPower();

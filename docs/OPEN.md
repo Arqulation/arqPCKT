@@ -474,6 +474,16 @@ a hardware test or Jake.
     leaves it as it was; a game started after a reset hears the chip as the last left it. Unknown on
     hardware.
 
+106. **The open BIOS** (`bios/ngp.s`; `bios/README.md` has the sources of each call): its readings of what the
+    documents leave open, each waiting for a game or the console's own BIOS to settle it:
+    - INTLVSET on the Z80's interrupt keeps the vertical blank's level beside it. NgpCraft's notes measured the
+      original writing 0 there, which would turn the vertical blank off;
+    - GEMODESET's argument is 10 for the Color's display and 0 for the Neo Geo Pocket's;
+    - CLOCKGEARSET's C goes back to full speed at the first button, and stays there;
+    - an alarm is heard once;
+    - the link's interrupts are at level 5, above the vertical blank's 4;
+    - blocks past a chip's last 64 KiB's four are refused (the original is said to erase others).
+
 ## The Pokémon Mini (`src/pokemini`, written from its documents)
 
 The S1C88 follows Epson's S1C88 Core CPU Manual (MF658-05a) in MODEL3's maximum mode. The machine follows
@@ -543,6 +553,9 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
     register reads it (the wiki's table). Unchecked on hardware.
 82. **The RAM a frontend sees** is 8 KiB: RAM, then the registers as read, then 0xFF, as other Pokémon
     Mini emulators give it, so achievement sets made with them read the same addresses.
+
+107. **The open BIOS** (`bios/pokemini.s`): the battery's threshold (0x10) is 8, the contrast (call 26) shows at
+    once, and a cold start's is 1F; pm-dev-docs doesn't say. Its call 2C also clears the LCD's memory.
 
 ## The frontend (`src/pckt.c`, `libretro/libretro.c`)
 

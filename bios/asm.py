@@ -5,7 +5,8 @@
 instructions are a table in its own file (s1c88.py, tlcs900.py), so building needs nothing but Python.
 
 A line is  label:  instruction  ; comment.  A label starting with a dot belongs to the last one without. Directives:
-.org address, .equ name value, .db .dw .dl (numbers or "text"), .fill count value, .align n, .include file."""
+.org address, .equ name value, .db .dw .dl (numbers or "text"), .fill count value, .align n, .include file, and
+.font file: 256 characters of eight bytes, from a drawing of them."""
 import os
 import re
 
@@ -37,6 +38,23 @@ def split(text, by=","):
     if at.strip() or out:
         out.append(at.strip())
     return out
+
+
+def font(path):
+    """Characters drawn eight to a band, a # for each dot, under the code of the band's first; a byte each row."""
+    image, code, row = bytearray(256 * 8), 0, 0
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip()
+            if line.startswith("# ") or not line:
+                continue
+            if len(line) == 2:
+                code, row = int(line, 16), 0
+                continue
+            for i, dots in enumerate(line.split(" ")):
+                image[(code + i) * 8 + row] = int(dots.replace("#", "1").replace(".", "0"), 2)
+            row += 1
+    return image
 
 
 class Assembler:
@@ -78,7 +96,7 @@ class Assembler:
         final, self.final = self.final, True
         try:
             return self.value(text)
-        except Error:
+        except (Error, SyntaxError):
             return None
         finally:
             self.final = final
@@ -113,6 +131,8 @@ class Assembler:
         elif op == ".fill":
             count, value = split(rest)
             self.emit([self.value(value)] * self.value(count))
+        elif op == ".font":
+            self.emit(font(os.path.join(self.folder, rest)))
         elif op == ".align":
             n = self.value(rest)
             while self.pc % n:
@@ -139,6 +159,7 @@ class Assembler:
                     yield path, number, text
 
     def run(self, path):
+        self.folder = os.path.dirname(path)
         source = list(self.lines(path))
         before = None
         for attempt in range(8):

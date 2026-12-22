@@ -161,7 +161,7 @@ void pcktSetRecompiler(bool on) {
 }
 
 const uint8_t* pcktOpenBios(enum PcktSystem system) {
-	return isPokemonMini(system) ? openBiosPokemonMini : NULL;
+	return isPokemonMini(system) ? openBiosPokemonMini : isNeoGeoPocket(system) ? openBiosNeoGeoPocket : NULL;
 }
 
 bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t romSize,
@@ -195,7 +195,7 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 		ok = wsLoad(model, rom, romSize, boot ? bootRom : NULL, boot ? bootRomSize : 0);
 	}
 	if (ok && isNeoGeoPocket(system)) {
-		ok = ngpLoad(system == PCKT_NEOGEO_POCKET ? NGP_MONO : NGP_COLOR, rom, romSize, p->bios[0], p->biosSize[0]);
+		ok = ngpLoad(system == PCKT_NEOGEO_POCKET ? NGP_MONO : NGP_COLOR, rom, romSize, p->bios[0], p->biosSize[0], p->openBios);
 	}
 	if (ok && isPokemonMini(system)) {
 		ok = pmLoad(rom, romSize, p->bios[0], p->biosSize[0]);
@@ -503,6 +503,10 @@ const char* pcktConsoleName(const struct Pckt* p) {
 	if (hasConsoleEeprom(p->system)) {
 		return ws.model == WS_SWANCRYSTAL ? "swancrystal" : ws.model == WS_WONDERSWAN_COLOR ? "wonderswancolor"
 			: "wonderswan";
+	}
+	// (the open BIOS keeps its settings its own way, so in a file of its own)
+	if (isNeoGeoPocket(p->system) && p->openBios) {
+		return p->system == PCKT_NEOGEO_POCKET ? "ngp-open" : "ngpc-open";
 	}
 	return p->system == PCKT_NEOGEO_POCKET ? "ngp" : p->system == PCKT_NEOGEO_POCKET_COLOR ? "ngpc"
 		: isPokemonMini(p->system) ? "pokemini" : NULL;
