@@ -95,6 +95,7 @@ struct Pckt {
 	size_t romSize;
 	uint8_t* bios[2];
 	size_t biosSize[2];
+	bool openBios; // it runs arqPCKT's open BIOS, given no BIOS file
 	// The buttons held, for the next frame (the bits above), and where the stylus touches (a Game.com's
 	// screen, in its pixels)
 	uint16_t buttons;
@@ -144,8 +145,11 @@ void pcktSetSwan(enum PcktSwan swan);
 const struct PcktBios* pcktBootRom(enum PcktSystem system);
 void pcktSetBootRom(const uint8_t* data, size_t size);
 
-// The game and the system's BIOS files (bios[i] NULL where the system needs none) are copied. False if
-// any is missing or the wrong size.
+// arqPCKT's own open BIOS for a system, or NULL where there's none
+const uint8_t* pcktOpenBios(enum PcktSystem system);
+
+// The game and the system's BIOS files (bios[i] NULL where the system needs none, or for the open BIOS
+// where there's one) are copied. False if any is missing or the wrong size.
 bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t romSize,
 	const uint8_t* const bios[2], const size_t biosSize[2]);
 void pcktUnload(struct Pckt* p);
