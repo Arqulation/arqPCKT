@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
 	size_t rs; uint8_t* rom = readFile(argv[1], &rs); uint8_t* b[2] = { 0 }; size_t bs[2] = { 0 };
 	for (int i = 0; i < 2; i++) if (info->bios[i].size) { char p[4096]; snprintf(p, sizeof p, "%s/%s", getenv("PCKT_BIOS"), info->bios[i].loose); b[i] = readFile(p, &bs[i]); }
 	if (!rom || !pcktLoad(&pckt, s, rom, rs, (const uint8_t* const*) b, bs)) { puts("load failed"); return 1; }
-	if (s == PCKT_NEOGEO_POCKET || s == PCKT_NEOGEO_POCKET_COLOR) { /* the console's memory, past its first-boot setup */
+	if ((s == PCKT_NEOGEO_POCKET || s == PCKT_NEOGEO_POCKET_COLOR) && !(getenv("PCKT_CONSOLE") && !strcmp(getenv("PCKT_CONSOLE"), "none"))) { /* the console's memory, past its first-boot setup (PCKT_CONSOLE=none: a new console) */
 		char cp[4096]; snprintf(cp, sizeof cp, "%s/%s", getenv("PCKT_CONSOLE") ? getenv("PCKT_CONSOLE") : ".", s == PCKT_NEOGEO_POCKET ? "mono.console" : "color.console");
 		size_t cn; uint8_t* cd = readFile(cp, &cn); if (!cd || !pcktConsoleLoad(&pckt, cd, cn, 0)) { fprintf(stderr, "no console %s\n", cp); return 1; } }
 	int ngp = s == PCKT_NEOGEO_POCKET || s == PCKT_NEOGEO_POCKET_COLOR;
