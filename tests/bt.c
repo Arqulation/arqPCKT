@@ -36,6 +36,6 @@ int main(int argc, char** argv) {
 		if (f % 300 == 299) printf("PIC %lu %08x\n", f, crc(0, pckt.picture, info->width * info->height * 4));
 		sound = crc(sound, pckt.sound, pckt.soundFrames * 4);
 	}
-	printf("sound %08x\n", sound); if (ngp) { static uint8_t fl[4 << 20]; size_t n = pcktSaveFileWrite(&pckt, fl, sizeof fl); printf("FLASH %zu %08x changes %u\n", n, crc(0, fl, n <= sizeof fl ? n : 0), pcktSaveFileChanges(&pckt)); } traceEnd();
+	printf("sound %08x\n", sound); if (ngp) { static uint8_t fl[4 << 20]; size_t n = pcktSaveFileWrite(&pckt, fl, sizeof fl); printf("FLASH %zu %08x changes %u\n", n, crc(0, fl, n <= sizeof fl ? n : 0), pcktSaveFileChanges(&pckt)); const char* fo = getenv("PCKT_FLASHOUT"); if (fo && n <= sizeof fl) { FILE* o = fopen(fo, "wb"); if (o) { fwrite(fl, 1, n, o); fclose(o); } } } traceEnd();
 	return 0;
 }

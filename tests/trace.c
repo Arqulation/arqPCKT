@@ -24,8 +24,10 @@ static void sndInit(void) { if (sndOn < 0) sndOn = getenv("PCKT_SND") != NULL; }
 // The Z80's writes: the sound chip (4000 right, 4001 left), the byte for the CPU (8000), the CPU's interrupt (C000)
 void traceZ80(uint16_t a, uint8_t d) { sndInit(); if (sndOn && started && sndN++ < 400000) fprintf(traceOut, "Z %lu %04x %02x\n", traceFrame, a, d); }
 static unsigned long probeReads[2]; static uint32_t probeFirst[2];
+// Bytes of 6C7A-6E57 the game has written: a read of one of those is of the game's own data, not counted
+static uint8_t probeWritten[0x6e58 - 0x6c7a];
 void traceRead(unsigned size, uint32_t a, uint32_t d) {
-	if (started && (M.cpu.pc & 0xffffff) < 0xff0000) { int k = a + size > 0x6c7a && a < 0x6c7e ? 0 : a + size > 0x6dc6 && a < 0x6e58 ? 1 : -1; if (k >= 0) { if (!probeReads[k]) probeFirst[k] = (M.cpu.pc & 0xffffff) << 8 | (traceFrame > 255 ? 255 : traceFrame); probeReads[k]++; } }
+	if (started && (M.cpu.pc & 0xffffff) < 0xff0000) { int k = a + size > 0x6c7a && a < 0x6c7e ? 0 : a + size > 0x6dc6 && a < 0x6e58 ? 1 : -1; int fresh = 0; for (uint32_t b = a; b < a + size; b++) if (b >= 0x6c7a && b < 0x6e58 && !probeWritten[b - 0x6c7a]) fresh = 1; if (k >= 0 && fresh) { if (!probeReads[k]) probeFirst[k] = (M.cpu.pc & 0xffffff) << 8 | (traceFrame > 255 ? 255 : traceFrame); probeReads[k]++; } }
 	if (sndOn > 0 && started && a == 0xbc && sndN++ < 400000) fprintf(traceOut, "CR %lu %s %02x\n", traceFrame, (M.cpu.pc & 0xffffff) < 0xff0000 ? "game" : "bios", d & 0xff);
 	if (traceFrame >= spinFrom && (a < 0x6b00 || a >= 0x7000)) spinNote(rdHist, rdAt, a);
 	(void) d; if (a >= 0xff0000 && M.cpu.pc < 0xff0000 && started) biosReads[(a >> 8) & 255] += size;
@@ -33,6 +35,7 @@ void traceRead(unsigned size, uint32_t a, uint32_t d) {
 static int ioLast[256];
 void traceWrite(unsigned size, uint32_t a, uint32_t d) {
 	sndInit();
+	if (started && (M.cpu.pc & 0xffffff) < 0xff0000) for (uint32_t b = a; b < a + size; b++) if (b >= 0x6c7a && b < 0x6e58) probeWritten[b - 0x6c7a] = 1;
 	if (sndOn && started && sndN < 400000) {
 		int g = (M.cpu.pc & 0xffffff) < 0xff0000;
 		if (a == 0xba || a == 0xbc || a == 0xa2 || a == 0xa3 || a == 0xb8 || a == 0xb9) { sndN++; fprintf(traceOut, "C %lu %s %02x %0*x\n", traceFrame, g ? "game" : "bios", a, (int) size * 2, d); }
