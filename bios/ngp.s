@@ -9,6 +9,13 @@
 
 ; ---- The CPU's own registers (TMP95C061)
 .equ TRUN	0x20
+.equ TREG0	0x22
+.equ TREG1	0x23
+.equ T01MOD	0x24
+.equ TFFCR	0x25
+.equ TREG2	0x26
+.equ TREG3	0x27
+.equ T23MOD	0x28
 .equ MSAR0	0x3c
 .equ MAMR0	0x3d
 .equ MSAR1	0x3e
@@ -259,6 +266,16 @@ start:
 	ld.b (LEVELS + 1),0xdc
 	ld.b (NMI),0x04
 	ld.b (TRUN),0x80
+	; The timers set up as a program finds them, stopped: each clocked by the prescaler (timer 2 by its
+	; second tap, not by timer 1), so a program that changes only the bits it needs and starts one gets its
+	; interrupt. Seen on the console by tracing what programs find
+	ld.b (T01MOD),0x03
+	ld.b (T23MOD),0x05
+	ld.b (TFFCR),0xb0
+	ld.b (TREG0),0x01
+	ld.b (TREG1),0x90
+	ld.b (TREG2),0x90
+	ld.b (TREG3),0x62
 	ld.b (WDMOD),0xf0
 	ld.b (WDCR),WATCHDOG_FED
 	ld wa,0
