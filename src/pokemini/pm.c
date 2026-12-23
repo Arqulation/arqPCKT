@@ -24,6 +24,12 @@ static void pmAdvance(uint64_t until);
 #define S1C88_WRITE(address, data) pmWrite(address, data)
 
 static uint8_t pmRead(uint32_t address);
+#ifdef PCKT_BIOS_TRACE // tests/pmtrace.c
+void pmTraceWrite(uint32_t, uint8_t); void pmTraceBoundary(void);
+#define PM_TRACE(x) x
+#else
+#define PM_TRACE(x)
+#endif
 static void pmWrite(uint32_t address, uint8_t data);
 
 #include "s1c88.inc"
@@ -627,6 +633,7 @@ static uint8_t pmRead(uint32_t address) {
 }
 
 static void pmWrite(uint32_t address, uint8_t data) {
+	PM_TRACE(pmTraceWrite(address, data));
 	M.bus = data;
 	if (address >= 0x1000 && address < 0x2000) {
 		M.ram[address - 0x1000] = data;
@@ -814,6 +821,7 @@ void pmRunFrame(uint16_t keys) {
 		if (pcktLink) {
 			irStep();
 		}
+		PM_TRACE(pmTraceBoundary());
 		s1c88Instruction();
 	}
 	pmLcdPicture();

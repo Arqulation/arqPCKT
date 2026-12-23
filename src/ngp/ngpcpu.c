@@ -73,6 +73,13 @@ static inline unsigned busSelect(uint32_t address) {
 	return NGP_CSX;
 }
 
+// PCKT_BIOS_TRACE (tests/trace.c): a build that logs the BIOS calls, for checking an open BIOS against the console's
+#ifdef PCKT_BIOS_TRACE
+void traceRead(unsigned, uint32_t, uint32_t); void traceWrite(unsigned, uint32_t, uint32_t); void traceIrq(void); void traceBoundary(void);
+#define TRACE(x) x
+#else
+#define TRACE(x)
+#endif
 static uint8_t regionRead(unsigned region, uint32_t address) {
 	address &= 0xffffff;
 	switch (region) {
@@ -190,11 +197,13 @@ static uint32_t busRead(unsigned size, uint32_t address) {
 		busWait(region);
 		data |= (uint32_t) regionRead(region, address + 3) << 24;
 	}
+	TRACE(traceRead(size, address, data));
 	return data;
 }
 
 static void busWrite(unsigned size, uint32_t address, uint32_t data) {
 	address &= 0xffffff;
+	TRACE(traceWrite(size, address, data));
 	unsigned const region = busRegion(address);
 	lastAddress = 0xffffffff; // (an access may change them)
 	if (region == NGP_ARAM) {
@@ -583,6 +592,7 @@ static inline bool cpuBoundary(void) {
 		return false;
 	}
 	if (interruptsFire()) {
+		TRACE(traceIrq());
 		M.cpu.halt = 0;
 		return false;
 	}
@@ -601,6 +611,7 @@ static inline bool cpuBoundary(void) {
 
 void ngpCpuRun(void) {
 	if (cpuBoundary()) {
+		TRACE(traceBoundary());
 		tlcsInstruction();
 	}
 }
@@ -608,7 +619,9 @@ void ngpCpuRun(void) {
 // For the recompiler (jit.c): the turn split where compiled code takes the instruction's place
 
 bool ngpCpuBoundary(void) {
-	return cpuBoundary();
+	bool const b = cpuBoundary();
+	TRACE(if (b) traceBoundary());
+	return b;
 }
 
 void ngpCpuExact(void) {
@@ -797,3 +810,7 @@ void ngpCpuPower(void) {
 void ngpCpuLoaded(void) {
 	tlcsLoaded();
 }
+
+#ifdef PCKT_BIOS_TRACE
+uint8_t tracePeek(uint32_t a) { unsigned r = busSelect(a & 0xffffff); lastAddress = 0xffffffff; return r == NGP_IO ? 0 : regionRead(r, a); }
+#endif
