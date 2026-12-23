@@ -9,6 +9,8 @@
 
 ; ---- The CPU's own registers (TMP95C061)
 .equ TRUN	0x20
+.equ P9CR_SET	0x18		; (named for where they sit; the console sets 18, 1A and 1B for the link)
+.equ P9FC_SET	0x1a
 .equ TREG0	0x22
 .equ TREG1	0x23
 .equ T01MOD	0x24
@@ -16,6 +18,8 @@
 .equ TREG2	0x26
 .equ TREG3	0x27
 .equ T23MOD	0x28
+.equ T4MOD	0x38
+.equ T5MOD	0x48
 .equ MSAR0	0x3c
 .equ MAMR0	0x3d
 .equ MSAR1	0x3e
@@ -47,6 +51,7 @@
 .equ NMI	0xb3		; bit 2: the power button's interrupt on
 .equ PSG_ON	0xb8		; 55 on, aa off
 .equ Z80_ON	0xb9
+.equ Z80_PORT	0xbc		; the byte the CPU and the Z80 pass each other
 ; ---- The display (K1GE, and K2GE in the Color)
 .equ LCD_IRQ	0x8000
 .equ WINDOW	0x8002		; left, top, width, height
@@ -116,6 +121,10 @@
 .equ WATCHDOG_FED	0x4e
 
 	.org 0xff0000
+
+startGreys:							; (FFF to 000, for the start)
+	.dw 0x0fff, 0x0ddd, 0x0bbb, 0x0999, 0x0777, 0x0444, 0x0333, 0x0000
+
 
 ; ==== Switched off, and on
 
@@ -260,6 +269,27 @@ start:
 	dec 1,bc
 	ldir.w
 	ld.b (RESUME),0
+	; The console's sign that it has started, and the greys a black-and-white game's shades are taken from
+	; (FFF, DDD, BBB, 999, 777, 444, 333, 000), eight times over, as programs find them
+	ld xwa,0x5aa5a5a5
+	ld (0x6c7a),xwa
+	ld xhl,0x6dc6
+	ld b,18
+.ff:
+	ld.b (xhl+),0xff
+	djnz b,.ff
+	ld c,8
+.rows:
+	ld xde,startGreys
+	ld b,16
+.grey:
+	ld a,(xde+)
+	ld (xhl+),a
+	djnz b,.grey
+	djnz c,.rows
+	; The byte to the Z80 left at FE, the console's sign that its sound is ready: programs that load a sound
+	; program of their own read it before they tell it anything, and go no further without it
+	ld.b (Z80_PORT),0xfe
 	; The interrupts as a program finds them: the vertical blank's at level 4 and the Z80's at 5 (none comes
 	; until it says ei), the power button's on, and the watchdog's
 	ld.b (INTE45),0xdc
@@ -271,11 +301,20 @@ start:
 	; interrupt. Seen on the console by tracing what programs find
 	ld.b (T01MOD),0x03
 	ld.b (T23MOD),0x05
-	ld.b (TFFCR),0xb0
+	ld.b (TFFCR),0xfc
 	ld.b (TREG0),0x01
 	ld.b (TREG1),0x90
 	ld.b (TREG2),0x90
 	ld.b (TREG3),0x62
+	; Timer 4's mode also picks the INT4 pin's edge: the falling one, where the display's vertical blank begins
+	; (line 152). Left at 0 it's the rising one, where the blank ends, and a program's vertical blank interrupt
+	; comes when the blank is over
+	ld.b (T4MOD),0x30
+	ld.b (T5MOD),0x30
+	; The serial port as programs find it
+	ld.b (SC0MOD),0x69
+	ld.b (SC0CR),0x20
+	ld.b (BR0CR),0x15
 	ld.b (WDMOD),0xf0
 	ld.b (WDCR),WATCHDOG_FED
 	ld wa,0
@@ -973,9 +1012,10 @@ alarmDownSet:
 	ret
 
 ; 0e: the Color's display as itself (A 10) or as a Neo Geo Pocket's (0)
-modeSet:
+modeSet:						; A kept, and the mode kept at 6F95 too, as programs find it
 	bit 4,(MODEL)
 	ret z
+	push wa
 	ld.b (LCD_LOCK),0xaa
 	cp a,0x10
 	ld a,0
@@ -983,8 +1023,10 @@ modeSet:
 	ld a,0x80
 .color:
 	ld (LCD_MODE),a
+	pop wa
+	ld (GAME_MODE),a
 	ld.b (LCD_LOCK),0x55
-	ld a,0
+	cp a,0x10
 	ret
 
 ; ---- The link cable: 19200 baud, each way through a ring of 64 bytes
@@ -994,9 +1036,13 @@ comInit:
 	push sr
 	di
 	push xhl
+	ld.b (P9FC_SET + 1),1		; the serial port's pins given to it, as the console does
+	ld.b (P9FC_SET),1
+	ld.b (P9CR_SET),0x3f
 	ld.b (SC0MOD),0x49			; 8 bits, at the rate BR0CR gives, sent while the other console lets it
 	ld.b (SC0CR),0
 	ld.b (BR0CR),0x05
+	ld.b (TRUN),0x80			; the timers stopped, the prescaler left running (as on the console)
 	ld.b (RTS),1
 	ld xhl,0
 	ld (TX_COUNT),xhl
@@ -1005,7 +1051,7 @@ comInit:
 	ld (V_RX),xhl
 	ld xhl,comOut
 	ld (V_TX),xhl
-	ld.b (INTES0),0xdd			; both above the vertical blank's
+	ld.b (INTES0),0xee			; both at 6, above the vertical blank's (the console's level)
 	pop xhl
 	pop sr
 	ld a,0

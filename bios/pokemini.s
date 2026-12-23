@@ -284,17 +284,48 @@ contrastGet:					; 29: A the contrast kept
 	pop br
 	rete
 
-contrastShow:					; 2a: A the contrast shown, the one kept left as it was
-	push ba
+contrastShow:					; 2a: A the contrast shown, the one kept left as it was. The PRC is taken off the
+								; panel while it's told (PRC_MODE bit 3 cleared, then put back). Answers B the
+								; contrast asked for, and A 80 with Z clear when the PRC had been copying, else
+								; A 81 with Z set (as games find it on the console)
+	push hl
 	push br
 	push ep
 	ld ep, #0
 	ld br, #REG
+	ld b, a
+	ld a, [br:PRC_MODE]
+	ld h, a
+	and a, #0xf7
+	ld [br:PRC_MODE], a
+	ld a, b
 	and a, #0x3f
 	carl contrastA
+	ld a, h
+	and a, #0x08
+	jrs z, .wasOff
+	ld a, h
+	ld [br:PRC_MODE], a
 	pop ep
 	pop br
+	push ba						; Z clear in the SC that RETE takes (under HL and BA)
+	ld ba, [sp+4]
+	and a, #0xfe
+	ld [sp+4], ba
 	pop ba
+	ld a, #0x80
+	pop hl
+	rete
+.wasOff:
+	pop ep
+	pop br
+	push ba						; Z set
+	ld ba, [sp+4]
+	or a, #0x01
+	ld [sp+4], ba
+	pop ba
+	ld a, #0x81
+	pop hl
 	rete
 
 lcdOn:							; 2b
@@ -431,20 +462,28 @@ multiCart:						; 41: Z set on a cartridge of one game
 	jrs z, answerZ
 	jrs answerNZ
 
-rateSet:						; 3f: A the PRC's rate, 0-7
-	push ba
+rateSet:						; 3f: A the PRC's rate, 0-7, into PRC_RATE bits 3-1, its other bits kept (first
+								; cleared, then set, as on the console). Answers A the rate as written there
+	push hl
 	push br
 	push ep
 	ld ep, #0
 	ld br, #REG
-	and sc, #0xcf
 	and a, #0x07
 	sll a
-	or a, #0x01					; (bit 0's use isn't known; the start sets it)
+	ld l, a
+	ld a, [br:PRC_RATE]
+	and a, #0xf1
 	ld [br:PRC_RATE], a
+	ld h, b
+	ld b, l
+	or a, b
+	ld b, h
+	ld [br:PRC_RATE], a
+	ld a, l
 	pop ep
 	pop br
-	pop ba
+	pop hl
 	rete
 
 rateGet:						; 40: A the PRC's rate
