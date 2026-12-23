@@ -19,14 +19,27 @@ void traceIrq(void) { irqFlag = 1; }
 static unsigned long spinFrom = ~0ul; static int spinInit; static unsigned long pcHist[1 << 16], rdHist[1 << 16]; static uint32_t pcAt[1 << 16], rdAt[1 << 16];
 static void spinNote(unsigned long* h, uint32_t* at, uint32_t a) { unsigned i = (a * 2654435761u) >> 16; for (int k = 0; k < 64; k++, i = (i + 1) & 0xffff) { if (!h[i] || at[i] == a) { at[i] = a; h[i]++; return; } } }
 static void spinTop(const char* tag, unsigned long* h, uint32_t* at) { for (int n = 0; n < 24; n++) { unsigned best = 0; for (unsigned i = 0; i < 65536; i++) if (h[i] > h[best]) best = i; if (!h[best]) break; fprintf(traceOut, "%s %06x %lu\n", tag, at[best], h[best]); h[best] = 0; } }
+static int sndOn = -1; static unsigned long sndN;
+static void sndInit(void) { if (sndOn < 0) sndOn = getenv("PCKT_SND") != NULL; }
+// The Z80's writes: the sound chip (4000 right, 4001 left), the byte for the CPU (8000), the CPU's interrupt (C000)
+void traceZ80(uint16_t a, uint8_t d) { sndInit(); if (sndOn && started && sndN++ < 400000) fprintf(traceOut, "Z %lu %04x %02x\n", traceFrame, a, d); }
+static unsigned long probeReads[2]; static uint32_t probeFirst[2];
 void traceRead(unsigned size, uint32_t a, uint32_t d) {
+	if (started && (M.cpu.pc & 0xffffff) < 0xff0000) { int k = a + size > 0x6c7a && a < 0x6c7e ? 0 : a + size > 0x6dc6 && a < 0x6e58 ? 1 : -1; if (k >= 0) { if (!probeReads[k]) probeFirst[k] = (M.cpu.pc & 0xffffff) << 8 | (traceFrame > 255 ? 255 : traceFrame); probeReads[k]++; } }
+	if (sndOn > 0 && started && a == 0xbc && sndN++ < 400000) fprintf(traceOut, "CR %lu %s %02x\n", traceFrame, (M.cpu.pc & 0xffffff) < 0xff0000 ? "game" : "bios", d & 0xff);
 	if (traceFrame >= spinFrom && (a < 0x6b00 || a >= 0x7000)) spinNote(rdHist, rdAt, a);
 	(void) d; if (a >= 0xff0000 && M.cpu.pc < 0xff0000 && started) biosReads[(a >> 8) & 255] += size;
 }
 static int ioLast[256];
 void traceWrite(unsigned size, uint32_t a, uint32_t d) {
+	sndInit();
+	if (sndOn && started && sndN < 400000) {
+		int g = (M.cpu.pc & 0xffffff) < 0xff0000;
+		if (a == 0xba || a == 0xbc || a == 0xa2 || a == 0xa3 || a == 0xb8 || a == 0xb9) { sndN++; fprintf(traceOut, "C %lu %s %02x %0*x\n", traceFrame, g ? "game" : "bios", a, (int) size * 2, d); }
+		else if (a >= 0x7000 && a < 0x8000) { sndN++; fprintf(traceOut, "R %lu %s %04x %0*x\n", traceFrame, g ? "game" : "bios", a - 0x7000, (int) size * 2, d); }
+	}
 	if (a < 0x100 && !started) for (unsigned i = 0; i < size && a + i < 0x100; i++) ioLast[a + i] = 0x100 | (int) ((d >> 8 * i) & 0xff);
-	{ static long w = -2; static unsigned wn; if (w == -2) w = getenv("PCKT_WATCH") ? strtol(getenv("PCKT_WATCH"), 0, 16) : -1; if (w >= 0 && a <= (uint32_t) w && (uint32_t) w < a + size && wn++ < 60) fprintf(traceOut, "WATCH %06x %0*x frame %lu pc %06x\n", a, (int) size * 2, d, traceFrame, M.cpu.pc & 0xffffff); }
+	{ static long w = -2; static unsigned wn; if (w == -2) w = getenv("PCKT_WATCH") ? strtol(getenv("PCKT_WATCH"), 0, 16) : -1; if (w >= 0 && a <= (uint32_t) w && (uint32_t) w < a + size && wn++ < 60) { uint32_t sp = M.cpu.x[3]; fprintf(traceOut, "WATCH %06x %0*x frame %lu pc %06x line %u st %02x stack", a, (int) size * 2, d, traceFrame, M.cpu.pc & 0xffffff, tracePeek(0x8009), tracePeek(0x8010)); for (int k = 0; k < 24; k += 4) fprintf(traceOut, " %06x", tracePeek(sp + k) | tracePeek(sp + k + 1) << 8 | tracePeek(sp + k + 2) << 16); fputc('\n', traceOut); } }
 	if (a < 0x100 && getenv("PCKT_IOLOG")) { static unsigned n[2][256]; int b = (M.cpu.pc & 0xffffff) >= 0xff0000; if (n[b][a]++ < 8) fprintf(traceOut, "IOW %s %02x %0*x frame %lu pc %06x\n", b ? "bios" : "game", a, (int) size * 2, d, traceFrame, M.cpu.pc & 0xffffff); }
 	if (!depth) return; struct Rec* r = &stack[depth - 1]; if (r->kind == 0) return;
 	if (r->nw < 48) { r->wa[r->nw] = a; r->wd[r->nw] = d; r->ws[r->nw] = size; } r->nw++;
@@ -37,13 +50,17 @@ static void dumpStart(uint32_t pc) {
 	for (int b = 0; b < 4; b++) for (int i = 0; i < 4; i++) fprintf(traceOut, " b%d%d=%08x", b, i, M.cpu.bank[b][i]);
 	for (int i = 0; i < 4; i++) fprintf(traceOut, " x%d=%08x", i, M.cpu.x[i]);
 	fputc('\n', traceOut);
-	for (uint32_t a = 0x4000; a < 0xc000; a += 32) { uint8_t l[32]; int nz = 0; for (int i = 0; i < 32; i++) { l[i] = tracePeek(a + i); nz |= l[i]; }
+	// (not the Z80's RAM, 7000-7FFF: on the console's BIOS it holds the console's own sound program, which isn't
+	// to be read; only how much of it isn't zero)
+	{ unsigned nz = 0; for (uint32_t a = 0x7000; a < 0x8000; a++) nz += tracePeek(a) != 0; fprintf(traceOut, "Z80RAM %u bytes not zero\n", nz); }
+	for (uint32_t a = 0x4000; a < 0xc000; a += 32) { if (a >= 0x7000 && a < 0x8000) continue; uint8_t l[32]; int nz = 0; for (int i = 0; i < 32; i++) { l[i] = tracePeek(a + i); nz |= l[i]; }
 		if (!nz) continue; fprintf(traceOut, "MEM %06x", a); for (int i = 0; i < 32; i++) fprintf(traceOut, " %02x", l[i]); fputc('\n', traceOut); }
 }
 void traceBoundary(void) {
 	uint32_t pc = M.cpu.pc & 0xffffff; int in = pc >= 0xff0000;
 	if (!spinInit) { spinInit = 1; if (getenv("PCKT_SPIN")) spinFrom = strtoul(getenv("PCKT_SPIN"), 0, 10); }
 	if (traceFrame >= spinFrom) spinNote(pcHist, pcAt, pc);
+	if (traceFrame == spinFrom || traceFrame == spinFrom + 1) { static int lastLine = -1; int ln = tracePeek(0x8009); if (ln != lastLine) { lastLine = ln; fprintf(traceOut, "LN %lu %d pc %06x iff %u\n", traceFrame, ln, pc, M.cpu.iff); } }
 	if (!started && ((pc >= 0x200000 && pc < 0x400000) || (pc >= 0x800000 && pc < 0xa00000))) { started = 1; dumpStart(pc); }
 	if (!inBios && in && depth < 8) {
 		struct Rec* r = &stack[depth++]; memset(r, 0, sizeof *r);
@@ -72,6 +89,7 @@ void traceBoundary(void) {
 	inBios = in; irqFlag = 0; prevPc = pc;
 }
 void traceEnd(void) {
+	fprintf(traceOut, "GAMEREADS marker %lu greys %lu first %08x %08x\n", probeReads[0], probeReads[1], probeFirst[0], probeFirst[1]);
 	if (spinFrom != ~0ul) { spinTop("SPINPC", pcHist, pcAt); spinTop("SPINRD", rdHist, rdAt); }
 	for (int k = 0; k < irqN; k++) fprintf(traceOut, "IRQ %06x %lu\n", irqTarget[k], irqCount[k]);
 	for (int p = 0; p < 256; p++) if (biosReads[p]) fprintf(traceOut, "BIOSREAD %06x %lu\n", 0xff0000 + p * 256, biosReads[p]);

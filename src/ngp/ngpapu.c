@@ -320,6 +320,13 @@ static void ngpApuCommit(void);
 
 #define aheadLog ngpApuAheadLog
 
+#ifdef PCKT_BIOS_TRACE // tests/trace.c: the Z80's writes outside its RAM
+void traceZ80(uint16_t, uint8_t);
+#define APU_TRACE(x) x
+#else
+#define APU_TRACE(x)
+#endif
+
 static uint8_t eventRead(uint16_t address) {
 	if (replaying()) {
 		APU.at++;
@@ -347,6 +354,7 @@ static void eventWrite(uint16_t address, uint8_t data) {
 		APU.at++;
 		return;
 	}
+	APU_TRACE(if (address >= 0x1000) traceZ80(address, data));
 	ngp.z80Changes++;
 	if (address <= 0x0fff) {
 		switch (APU.stage) {
