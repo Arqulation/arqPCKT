@@ -27,6 +27,8 @@ set(CORE_SOURCES
 	src/ngp/jitprobe.c
 	src/ngp/nojit.c
 	src/ngp/a64/backend.c
+	src/openbios-ngp.c
+	src/openbios-pokemini.c
 	src/pokemini/pm.c
 	src/pokemini/pmprc.c
 	src/gamecom/gc.c
@@ -62,6 +64,10 @@ check_ipo_supported(RESULT ipo)
 if(ipo)
 	set_property(TARGET arq_pckt PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()
+
+# The open BIOSes' calls, made as a game makes them
+add_executable(openbiostest tests/openbiostest.c)
+target_link_libraries(openbiostest arq_pckt arqulators-tlcs900 arqulators-z80)
 
 # Headless runner for games and test ROMs
 add_executable(pcktrun tests/pcktrun.c)

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "pckt.h"
 #include "link.h"
+#include "openbios.h"
 #include "gamecom/gc.h"
 #include "gmaster/gm.h"
 #include "ngp/jit.h"
@@ -159,6 +160,10 @@ void pcktSetRecompiler(bool on) {
 	ngpJitWanted(on);
 }
 
+const uint8_t* pcktOpenBios(enum PcktSystem system) {
+	return isPokemonMini(system) ? openBiosPokemonMini : isNeoGeoPocket(system) ? openBiosNeoGeoPocket : NULL;
+}
+
 bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t romSize,
 	const uint8_t* const bios[2], const size_t biosSize[2]) {
 	if (system >= PCKT_SYSTEMS || !rom || !romSize) {
@@ -174,12 +179,14 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 		if (!wanted) {
 			continue;
 		}
-		if (!bios || !bios[i] || biosSize[i] != wanted) {
+		const uint8_t* const open = i == 0 && (!bios || !bios[0]) ? pcktOpenBios(system) : NULL;
+		if (!open && (!bios || !bios[i] || biosSize[i] != wanted)) {
 			ok = false;
 			continue;
 		}
-		p->bios[i] = copy(bios[i], biosSize[i]);
-		p->biosSize[i] = biosSize[i];
+		p->openBios = p->openBios || open;
+		p->bios[i] = copy(open ? open : bios[i], wanted);
+		p->biosSize[i] = wanted;
 		ok = ok && p->bios[i];
 	}
 	if (ok && isWonderSwan(system)) {
@@ -188,7 +195,7 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 		ok = wsLoad(model, rom, romSize, boot ? bootRom : NULL, boot ? bootRomSize : 0);
 	}
 	if (ok && isNeoGeoPocket(system)) {
-		ok = ngpLoad(system == PCKT_NEOGEO_POCKET ? NGP_MONO : NGP_COLOR, rom, romSize, p->bios[0], p->biosSize[0]);
+		ok = ngpLoad(system == PCKT_NEOGEO_POCKET ? NGP_MONO : NGP_COLOR, rom, romSize, p->bios[0], p->biosSize[0], p->openBios);
 	}
 	if (ok && isPokemonMini(system)) {
 		ok = pmLoad(rom, romSize, p->bios[0], p->biosSize[0]);
@@ -497,6 +504,10 @@ const char* pcktConsoleName(const struct Pckt* p) {
 		return ws.model == WS_SWANCRYSTAL ? "swancrystal" : ws.model == WS_WONDERSWAN_COLOR ? "wonderswancolor"
 			: "wonderswan";
 	}
+	// (the open BIOS keeps its settings its own way, so in a file of its own)
+	if (isNeoGeoPocket(p->system) && p->openBios) {
+		return p->system == PCKT_NEOGEO_POCKET ? "ngp-open" : "ngpc-open";
+	}
 	return p->system == PCKT_NEOGEO_POCKET ? "ngp" : p->system == PCKT_NEOGEO_POCKET_COLOR ? "ngpc"
 		: isPokemonMini(p->system) ? "pokemini" : NULL;
 }
@@ -575,10 +586,15 @@ static uint32_t get32(const uint8_t* at) {
 	return (uint32_t) at[0] | (uint32_t) at[1] << 8 | (uint32_t) at[2] << 16 | (uint32_t) at[3] << 24;
 }
 
+// The system, and whether it runs the open BIOS: a state made inside one BIOS can't go on in another
+static uint32_t stateSystem(const struct Pckt* p) {
+	return (uint32_t) p->system | (p->openBios ? 0x100 : 0);
+}
+
 bool pcktSave(const struct Pckt* p, uint8_t* data) {
 	memcpy(data, "PCKT", 4);
 	put32(data + 4, STATE_VERSION);
-	put32(data + 8, (uint32_t) p->system);
+	put32(data + 8, stateSystem(p));
 	put32(data + 12, (uint32_t) p->frame);
 	put32(data + 16, (uint32_t) (p->frame >> 32));
 	memcpy(data + 20, &p->soundCarry, 8);
@@ -603,7 +619,7 @@ bool pcktSave(const struct Pckt* p, uint8_t* data) {
 
 bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
 	if (size < pcktStateSize(p) || memcmp(data, "PCKT", 4) || get32(data + 4) != STATE_VERSION ||
-		get32(data + 8) != (uint32_t) p->system) {
+		get32(data + 8) != stateSystem(p)) {
 		return false;
 	}
 	if (isWonderSwan(p->system)) {

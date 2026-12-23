@@ -59,9 +59,14 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"On: the console's boot ROM runs first, with its logo, as the console starts. It is found in the system folder: MAME's wswan.zip and wscolor.zip, or "
 		"swancrystal_boot.rom. Off: the game starts at once. Applies on Restart.",
 		NULL, "system", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "disabled" },
+	{ "arq_pckt_bios", "BIOS", NULL,
+		"What starts the Neo Geo Pocket's, Neo Geo Pocket Color's and Pokemon mini's games. Auto: the console's own BIOS from the system "
+		"folder, and without one arqPCKT's open BIOS. Open BIOS: arqPCKT's, whatever the system folder holds. Applies "
+		"on Restart.",
+		NULL, "system", { { "Auto", NULL }, { "Open BIOS", NULL }, { NULL, NULL } }, "Auto" },
 	{ "arq_pckt_ngp_model", "Neo Geo Pocket Model", NULL,
 		"Which console plays black-and-white Neo Geo Pocket games: a Neo Geo Pocket, or a Neo Geo Pocket Color, "
-		"as many were played (it needs ngpcbios.rom, and shares the Color's settings and clock). Applies on "
+		"as many were played (it runs ngpcbios.rom, and shares the Color's settings and clock). Applies on "
 		"Restart.",
 		NULL, "system", { { "own", "Neo Geo Pocket" }, { "color", "Neo Geo Pocket Color" }, { NULL, NULL } }, "own" },
 	{ "arq_pckt_console_memory", "Console Memory", NULL,
@@ -418,6 +423,7 @@ static void showOptions(void) {
 		{ "arq_pckt_ws_boot", swan },
 		{ "arq_pckt_console_memory", neoGeoPocket || pokemonMini || swan },
 		{ "arq_pckt_ngp_model", system == PCKT_NEOGEO_POCKET || (system == PCKT_NEOGEO_POCKET_COLOR && ngpMonoGame) },
+		{ "arq_pckt_bios", pcktOpenBios(system) != NULL },
 		{ "arq_pckt_lcd_ghosting", true },
 		{ "arq_pckt_palette", pcktMonochrome(&pckt) },
 		{ "arq_pckt_rumble", pokemonMini },
@@ -898,8 +904,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 	const struct PcktSystemInfo* const info = pcktSystemInfo(system);
 	uint8_t* bios[2] = { NULL, NULL };
 	size_t biosSize[2] = { 0, 0 };
-	for (int i = 0; i < 2; i++) {
-		if (info->bios[i].size && !(bios[i] = findBios(&info->bios[i], &biosSize[i]))) {
+	bool const open = pcktOpenBios(system) && optionIs(environ_cb, "arq_pckt_bios", "Open BIOS");
+	for (int i = 0; i < 2 && !open; i++) {
+		if (info->bios[i].size && !(bios[i] = findBios(&info->bios[i], &biosSize[i])) && !pcktOpenBios(system)) {
 			static char text[512];
 			snprintf(text, sizeof(text), "arqPCKT: the %s needs %s in the system folder: %s, or in %s", info->name,
 				info->bios[i].what, info->bios[i].loose, info->bios[i].zip);
