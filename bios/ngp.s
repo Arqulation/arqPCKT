@@ -122,9 +122,6 @@
 
 	.org 0xff0000
 
-startGreys:							; (FFF to 000, for the start)
-	.dw 0x0fff, 0x0ddd, 0x0bbb, 0x0999, 0x0777, 0x0444, 0x0333, 0x0000
-
 
 ; ==== Switched off, and on
 
@@ -269,24 +266,9 @@ start:
 	dec 1,bc
 	ldir.w
 	ld.b (RESUME),0
-	; The console's sign that it has started, and the greys a black-and-white game's shades are taken from
-	; (FFF, DDD, BBB, 999, 777, 444, 333, 000), eight times over, as programs find them
+	; The console's sign that it has started (a program reads it)
 	ld xwa,0x5aa5a5a5
 	ld (0x6c7a),xwa
-	ld xhl,0x6dc6
-	ld b,18
-.ff:
-	ld.b (xhl+),0xff
-	djnz b,.ff
-	ld c,8
-.rows:
-	ld xde,startGreys
-	ld b,16
-.grey:
-	ld a,(xde+)
-	ld (xhl+),a
-	djnz b,.grey
-	djnz c,.rows
 	; The byte to the Z80 left at FE, the console's sign that its sound is ready: programs that load a sound
 	; program of their own read it before they tell it anything, and go no further without it
 	ld.b (Z80_PORT),0xfe
@@ -317,6 +299,9 @@ start:
 	ld.b (BR0CR),0x15
 	ld.b (WDMOD),0xf0
 	ld.b (WDCR),WATCHDOG_FED
+	ldf 3						; (bank 3's XHL as the console leaves it)
+	ld xhl,0x5040
+	ldf 0
 	ld wa,0
 	ldc intnest,wa
 	ld xsp,STACK
@@ -326,9 +311,12 @@ start:
 	ld xbc,0
 	ld xde,0
 	ld xhl,0
-	ld xix,0
-	ld xiy,0
-	ld xiz,0
+	; XIX and XIY left pointing into the BIOS, where a write does nothing, and XIZ at 6480, as a program finds them
+	; on the console: one clears 400 words through XIX without setting it first, and with 0 there it cleared every
+	; I/O register and ran off into its own data
+	lda xix,start
+	lda xiy,firstDay
+	ld xiz,0x6480
 	ret
 
 firstDay:						; 1 January 2000, a Saturday, 12:00
@@ -491,6 +479,8 @@ powerKey:
 
 ; The vertical blank: the buttons for the program, and what waits on time; then the program's own
 blank:
+	ld.b (WDCR),WATCHDOG_FED		; the watchdog fed every frame, as on the console (a program that leaves it to the BIOS
+						; was switched off by it every two seconds)
 	push xwa
 	ld a,(PAD)
 	and a,0x7f
@@ -1042,7 +1032,7 @@ comInit:
 	ld.b (SC0MOD),0x49			; 8 bits, at the rate BR0CR gives, sent while the other console lets it
 	ld.b (SC0CR),0
 	ld.b (BR0CR),0x05
-	ld.b (TRUN),0x80			; the timers stopped, the prescaler left running (as on the console)
+	or.b (TRUN),0x80			; the prescaler on, the timers left as they are (as on the console)
 	ld.b (RTS),1
 	ld xhl,0
 	ld (TX_COUNT),xhl
