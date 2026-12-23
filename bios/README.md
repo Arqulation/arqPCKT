@@ -58,7 +58,7 @@ source unread, to compare what each call leaves.
 
 ## What is different, or missing
 
-- **Metal Slug 2nd Mission** is reported to look for the original's own characters in the display's memory, and
+- **A run-and-gun game's sequel** is reported to look for the original's own characters in the display's memory, and
   not to let the player shoot or jump without them. They're SNK's, so they aren't here, and the game isn't expected
   to play properly.
 - The characters 1C-1F, SNK's logo in the original, are blank; 02-0F, which the documents only call gauges and
@@ -72,3 +72,30 @@ source unread, to compare what each call leaves.
 - A black-and-white game on a Color is in greys, and there are no colour themes to choose.
 - On the Pokémon Mini, 21 and 24 (suspended, and off) wait for the power key, and 24 starts the game again with the
   clock kept. The calls the documents have no use for do nothing.
+
+## Found by tracing games on the console's BIOS
+
+Each of these is a value or behaviour a game was seen to depend on. Each was found by running all 146 Neo Geo
+Pocket and 49 Pokémon mini games on both BIOSes (`tests/biostrace`) and comparing what the game reads, what the
+calls leave, and what reaches the hardware. No BIOS code was read and no BIOS bytes were copied. Each value is
+either a register setting or a value written here.
+
+| What | Value | Why: what a game does with it |
+| --- | --- | --- |
+| Timer 4's mode (0x38), timer 5's (0x48) | 0x30 | The mode also picks the INT4 pin's edge. With 0 the vertical blank's interrupt came where the blank ends (line 0), and games that check in their handler that they're in the blank waited for ever |
+| The byte to the Z80 (0xBC) | 0xFE | Games with sound programs of their own read it before they talk to them, and go no further without it |
+| Timers 0-3 (TREG, T01MOD, T23MOD, TFFCR) | As a game finds them, stopped | Games that only start a timer, without setting it up, got the wrong rate |
+| The serial port (SC0MOD, SC0CR, BR0CR) | 0x69, 0x20, 0x15 | As a game finds them |
+| Call 10 (COMINIT) | Sets TRUN bit 7, keeps the other bits | The console's writes 80, 88, 89 or 8B: the prescaler on, the running timers kept. Stopping them stopped timer 3, which clocks the Z80's interrupts, and games waiting on their sound programs waited for ever |
+| Call 0E (GEMODESET) | Keeps A, keeps the mode at 6F95 | What a game reads back |
+| The vertical blank | Feeds the watchdog | The console's does, and a game may leave it to the BIOS |
+| XIX, XIY, XIZ, bank 3's XHL at the start | Two addresses in this BIOS, 0x6480, 0x5040 | One game clears 400 words through XIX without setting it. With 0 there it cleared every I/O register and crashed. On the console both point into the BIOS, where writes do nothing; here they point at two of this BIOS's own labels |
+| 0x6C7A-0x6C7D | 0x5AA5A5A5 | One game demo reads it, through a copy loop that runs over it. It's a sign the console has started; kept as an interface value |
+| 0xFFF800-0xFFF8FF | An 8-bit Galois LFSR (taps 0xB8) from 1, its 255 values in turn, then 0 | A card game demo takes random numbers from here by an index and waits for one under 0x69; with all FF it waited for ever. Not the console's bytes: any spread of values does |
+| The greys at 0x6DC6-0x6E57 | Not set | No game reads them before writing them. The one demo whose copy loop runs over them shows the same pictures without them |
+| Pokémon mini 2A (contrast shown) | Takes the PRC off the panel while the contrast is sent; A 80 and Z clear if it was copying, else A 81 and Z set | What a game gets back on the console |
+| Pokémon mini 3F (PRC rate) | Keeps the register's other bits; A the rate as written to 0x81 | What a game gets back on the console |
+
+Most games' saves come out the same as on the console. Of the 25 that don't, the ones looked at differ in bytes
+that hold the date, or that follow from it. The console's file in the trace kit has its clock at 1 January 1999,
+and the open BIOS starts its own at noon on 1 January 2000.
