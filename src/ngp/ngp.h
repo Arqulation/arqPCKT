@@ -289,6 +289,7 @@ struct Ngp {
 	// Not in a state
 	uint8_t* bios;          // 64 KiB, the BIOS (writable, as ares's: the fast boot patches it)
 	bool openBios;          // it's arqPCKT's own
+	bool consoleLoaded;     // the console's memory has just been loaded: the next power on is a console switched back on
 	uint8_t* flash[2];      // the cartridge's chips' contents (in a state too, after the machine)
 	uint8_t* rom;           // the cartridge's flash, both chips' contents back to back, as the game left it
 	size_t romSize;

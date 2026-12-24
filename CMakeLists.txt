@@ -71,6 +71,10 @@ endif()
 add_executable(openbiostest tests/openbiostest.c)
 target_link_libraries(openbiostest arq_pckt arqulators-tlcs900 arqulators-z80)
 
+# The openings, resets and states made during them and during play
+add_executable(boottest tests/boottest.c)
+target_link_libraries(boottest arq_pckt ZLIB::ZLIB m)
+
 # Headless runner for games and test ROMs
 add_executable(pcktrun tests/pcktrun.c)
 target_link_libraries(pcktrun arq_pckt ZLIB::ZLIB m)

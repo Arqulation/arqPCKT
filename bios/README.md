@@ -34,7 +34,14 @@ A game finds the same console with the opening or without. The Neo Geo Pockets' 
 at and puts back what it used, and the program always starts at line 161 of the display, as on the console, give or
 take a few clocks (three, measured, which is enough for some games' random numbers to come out differently). The Pokémon Mini's comes before anything else
 at a cold start. The WonderSwans' is a boot ROM that does nothing else: when it locks itself out, as a boot ROM does,
-the core powers the console on again as it does without one.
+the core powers the console on again as it does without one. With Fast Boot the core has it still, but doesn't run
+it, so a state made during the opening goes on either way; one made in another boot ROM is refused.
+
+Reset starts a game afresh, with the opening. A Neo Geo Pocket program may ask to be resumed when the console is next
+switched on: that's done when the console's memory is loaded from its file, without the opening, and not at a reset.
+
+`boottest <game>` checks all this: the opening on and skipped, a reset during it and during play, and states made at
+either point and loaded either way.
 
 ## Where it comes from
 

@@ -205,6 +205,7 @@ struct Ws {
 	uint32_t bootSize;
 	// It's arqPCKT's own, and has just finished (never so between frames, so not the machine's state)
 	bool bootOpen, bootDone;
+	bool bootSkip; // power on goes straight to the game; the boot ROM stays for a state made while it ran
 	bool hasSram, hasEeprom, hasRtc, hasFlash, hasKarnak, wordWidth, vertical;
 	uint32_t iramSize; // 16K on the mono SoC, 64K on the Color's
 	// The parts this cartridge has, in ares's order, each one's clock scale, and the earliest time
@@ -227,8 +228,14 @@ extern struct Ws ws;
 
 // Loads a game for a model (the ROM copied); false if it's too small (under 64K). The boot ROM (4K for
 // the mono models, 8K for the Color and SwanCrystal) may be NULL.
-// boot: a boot ROM to run first, or NULL; open that it's arqPCKT's own, which leaves starting the game to the core
-bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize, bool open);
+// boot: a boot ROM to run first, or NULL; open that it's arqPCKT's own, which leaves starting the game to the core;
+// skip that power on doesn't run it (a state made in it still goes on)
+bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize, bool open, bool skip);
+// The boot ROM the console is running now, if it hasn't handed over to the game
+enum WsBoot { WS_BOOT_NONE, WS_BOOT_OPEN, WS_BOOT_CONSOLE };
+enum WsBoot wsInBoot(void);
+// Whether a state made in this boot ROM can go on here
+bool wsHasBoot(enum WsBoot boot);
 void wsUnload(void);
 void wsPower(void);
 // Runs until the display has drawn the picture's 144 lines (at line 144, where vblank begins), the

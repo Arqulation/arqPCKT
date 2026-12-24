@@ -749,7 +749,7 @@ static uint32_t roundUp(uint32_t size) {
 	return r;
 }
 
-bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize, bool open) {
+bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize, bool open, bool skip) {
 	wsUnload();
 	if (size < 0x10000 || size > 0x4000000) {
 		return false;
@@ -817,6 +817,7 @@ bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* 
 		memcpy(ws.boot, boot, bootSize);
 		ws.bootSize = bootWanted;
 		ws.bootOpen = open;
+		ws.bootSkip = skip;
 	}
 	consoleEeprom();
 
@@ -857,7 +858,15 @@ void wsUnload(void) {
 }
 
 void wsPower(void) {
-	power(ws.boot != NULL);
+	power(ws.boot != NULL && !ws.bootSkip);
+}
+
+enum WsBoot wsInBoot(void) {
+	return ws.m.io.cartridgeEnable || !ws.boot ? WS_BOOT_NONE : ws.bootOpen ? WS_BOOT_OPEN : WS_BOOT_CONSOLE;
+}
+
+bool wsHasBoot(enum WsBoot boot) {
+	return boot == WS_BOOT_NONE || (ws.boot && ws.bootOpen == (boot == WS_BOOT_OPEN));
 }
 
 // With the boot ROM or, without, as one leaves the console for the game

@@ -207,13 +207,13 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 	if (ok && isWonderSwan(system)) {
 		enum WsModel const model = swanModel(system);
 		if (model != WS_POCKET_CHALLENGE_V2 && bootRom && bootRomSize == bootRoms[model].size) {
-			ok = wsLoad(model, rom, romSize, bootRom, bootRomSize, false);
-		} else if (pcktHasOpening(system) && !fastBoot) {
+			ok = wsLoad(model, rom, romSize, bootRom, bootRomSize, false, false);
+		} else if (pcktHasOpening(system)) {
 			bool const mono = model == WS_WONDERSWAN;
 			ok = wsLoad(model, rom, romSize, mono ? openBiosWonderSwan : openBiosWonderSwanColor,
-				mono ? sizeof openBiosWonderSwan : sizeof openBiosWonderSwanColor, true);
+				mono ? sizeof openBiosWonderSwan : sizeof openBiosWonderSwanColor, true, fastBoot);
 		} else {
-			ok = wsLoad(model, rom, romSize, NULL, 0, false);
+			ok = wsLoad(model, rom, romSize, NULL, 0, false, false);
 		}
 	}
 	if (ok && isNeoGeoPocket(system)) {
@@ -608,7 +608,9 @@ static uint32_t get32(const uint8_t* at) {
 	return (uint32_t) at[0] | (uint32_t) at[1] << 8 | (uint32_t) at[2] << 16 | (uint32_t) at[3] << 24;
 }
 
-// The system, and whether it runs the open BIOS: a state made inside one BIOS can't go on in another
+// The system, and whether it runs the open BIOS: a state made inside one BIOS can't go on in another. Above them,
+// the boot ROM a WonderSwan was still running (enum WsBoot), which it needs to go on
+enum { STATE_BOOT_SHIFT = 9, STATE_BOOT = 3 << STATE_BOOT_SHIFT };
 static uint32_t stateSystem(const struct Pckt* p) {
 	return (uint32_t) p->system | (p->openBios ? 0x100 : 0);
 }
@@ -616,7 +618,7 @@ static uint32_t stateSystem(const struct Pckt* p) {
 bool pcktSave(const struct Pckt* p, uint8_t* data) {
 	memcpy(data, "PCKT", 4);
 	put32(data + 4, STATE_VERSION);
-	put32(data + 8, stateSystem(p));
+	put32(data + 8, stateSystem(p) | (isWonderSwan(p->system) ? (uint32_t) wsInBoot() << STATE_BOOT_SHIFT : 0));
 	put32(data + 12, (uint32_t) p->frame);
 	put32(data + 16, (uint32_t) (p->frame >> 32));
 	memcpy(data + 20, &p->soundCarry, 8);
@@ -641,7 +643,11 @@ bool pcktSave(const struct Pckt* p, uint8_t* data) {
 
 bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
 	if (size < pcktStateSize(p) || memcmp(data, "PCKT", 4) || get32(data + 4) != STATE_VERSION ||
-		get32(data + 8) != stateSystem(p)) {
+		(get32(data + 8) & ~(uint32_t) STATE_BOOT) != stateSystem(p)) {
+		return false;
+	}
+	uint32_t const boot = (get32(data + 8) & STATE_BOOT) >> STATE_BOOT_SHIFT;
+	if (boot && (!isWonderSwan(p->system) || !wsHasBoot((enum WsBoot) boot))) {
 		return false;
 	}
 	if (isWonderSwan(p->system)) {

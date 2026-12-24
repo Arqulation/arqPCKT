@@ -734,12 +734,14 @@ void ngpCpuPower(void) {
 	tlcsPower();
 	// The reset vector, or VECT_SHUTDOWN if the RAM has been through the boot already (ares tests a byte
 	// the BIOS writes on entering or leaving a halt, never 0): it lets the BIOS clean up as if the console
-	// had been switched off before the cartridge changed
+	// had been switched off before the cartridge changed. The open BIOS needs no cleaning up, and a program that
+	// asked to be resumed would be, rather than reset: so only for a console's memory loaded from a file
 	uint32_t address = ngp.bios[0xff00] | ngp.bios[0xff01] << 8 | ngp.bios[0xff02] << 16;
-	if (M.ram[0x2c7a] != 0) {
+	if (M.ram[0x2c7a] != 0 && (!ngp.openBios || ngp.consoleLoaded)) {
 		address = ngp.bios[0xfe00] | ngp.bios[0xfe01] << 8 | ngp.bios[0xfe02] << 16;
 		M.cpu.x[3] = 0x6c00; // XSP: the system calls need a stack
 	}
+	ngp.consoleLoaded = false;
 	tlcsJump(address);
 
 	M.pendingVector = 0;

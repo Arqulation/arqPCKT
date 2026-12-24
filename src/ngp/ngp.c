@@ -447,6 +447,7 @@ bool ngpConsoleLoad(const uint8_t* data, size_t size, int64_t now) {
 	if (now > saved) {
 		ngpRtcRunOn((uint64_t) (now - saved));
 	}
+	ngp.consoleLoaded = true;
 	return true;
 }
 
