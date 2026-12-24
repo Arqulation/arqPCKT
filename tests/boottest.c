@@ -32,11 +32,13 @@ struct Frames {
 };
 
 // From this frame of the game, count frames, with the first button pressed now and then
+static uint16_t held; // buttons held besides
+
 static void run(struct Frames* out, unsigned from, unsigned count) {
 	const struct PcktSystemInfo* const info = pcktSystemInfo(gameSystem);
 	for (unsigned i = 0; i < count; i++) {
 		unsigned const f = from + i;
-		pckt.buttons = f > 400 && f % 60 < 4 ? 0x450 : 0;
+		pckt.buttons = f > 400 && f % 60 < 4 ? 0x450 : held;
 		pcktRunFrame(&pckt);
 		if (out) {
 			out->picture[i] = (uint32_t) crc32(0, (const uint8_t*) pckt.picture, info->width * info->height * 4);
@@ -177,6 +179,68 @@ static void otherBoot(void) {
 	pcktSetBootRom(NULL, 0);
 }
 
+// Each button newly pressed ends the opening, and the game then goes as it does with Fast Boot (some games' timing
+// or random numbers differ, so that's only counted); one held since before the start doesn't
+static void buttons(void) {
+	static struct Frames opened, fast, pressed;
+	uint16_t const all = gameSystem == PCKT_WONDERSWAN || gameSystem == PCKT_WONDERSWAN_COLOR ? 0x7ff : 0x7f;
+	if (!start(true)) {
+		failed = 1;
+		return;
+	}
+	run(&fast, 0, AFTER);
+	pcktUnload(&pckt);
+	if (!start(false)) {
+		failed = 1;
+		return;
+	}
+	run(&opened, 0, OPENING);
+	pcktUnload(&pckt);
+	for (unsigned b = 0; b < 12; b++) {
+		uint16_t const button = (uint16_t) (1u << b);
+		if (!(all & button) || !start(false)) {
+			continue;
+		}
+		run(NULL, 0, EARLY);
+		held = button;
+		run(&pressed, EARLY, 6);
+		held = 0;
+		run(&pressed, EARLY + 6, AFTER);
+		// The opening's pictures from 200 on, "Open BIOS" there, never come
+		unsigned still = 0, most = 0;
+		for (unsigned i = 94; i < 194; i++) {
+			still += pressed.picture[i] == opened.picture[i + EARLY + 6];
+		}
+		int best = 0;
+		for (int shift = -40; shift <= 40; shift++) {
+			unsigned n = 0;
+			for (int i = 40; i < 240; i++) {
+				n += pressed.picture[i] == fast.picture[i + shift];
+			}
+			if (n > most) {
+				most = n;
+				best = shift;
+			}
+		}
+		failed |= still > 50;
+		printf("%s button %03x ends the opening: %u of its next pictures, %u of 200 as with Fast Boot at %+d\n",
+			still > 50 ? "FAIL" : "same", button, still, most, best);
+		pcktUnload(&pckt);
+	}
+	if (start(false)) {
+		held = 0x10;
+		run(&pressed, 0, OPENING);
+		held = 0;
+		unsigned same = 0;
+		for (unsigned i = 0; i < OPENING; i++) {
+			same += pressed.picture[i] == opened.picture[i];
+		}
+		failed |= same < OPENING - 20;
+		printf("%s button held from the start doesn't: %u of %u\n", same < OPENING - 20 ? "FAIL" : "same", same, OPENING);
+		pcktUnload(&pckt);
+	}
+}
+
 int main(int argc, char** argv) {
 	FILE* const f = argc > 1 ? fopen(argv[1], "rb") : NULL;
 	const char* const dot = argc > 1 ? strrchr(argv[1], '.') : NULL;
@@ -199,6 +263,9 @@ int main(int argc, char** argv) {
 		printf("-- %s\n", recompiler ? "recompiler" : "interpreter");
 		for (int fast = 0; fast < 2; fast++) {
 			static struct Frames whole, again;
+			if (!hashOnly && !fast) {
+				buttons();
+			}
 			if (!start(fast)) {
 				return 1;
 			}

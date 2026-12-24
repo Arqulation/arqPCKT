@@ -26,16 +26,18 @@ the state's version (`STATE_VERSION`, `src/pckt.c`) should go up with it.
 ## The openings
 
 Each plays a five-second opening: ARQ and the console's name on two flat shapes that turn together while a chord
-arrives, "Open BIOS", and a fade. System > Fast Boot skips it. `python3 bios/intro/make.py` works out the frames, the
-pictures and the notes (it needs Pillow and the arqulators submodule's font) and writes `intro/*.s`; the players are
-the `*-intro.s` files. Nothing in them is drawn from the consoles' own logos.
+arrives, "Open BIOS", and a fade. Any button newly pressed ends it, and System > Fast Boot skips it. `python3
+bios/intro/make.py` works out the frames, the pictures and the notes (it needs Pillow and the arqulators submodule's
+font) and writes `intro/*.s`; the players are the `*-intro.s` files. Nothing in them is drawn from the consoles' own
+logos.
 
-A game finds the same console with the opening or without. The Neo Geo Pockets' runs before the cartridge is looked
-at and puts back what it used, and the program always starts at line 161 of the display, as on the console, give or
-take a few clocks (three, measured, which is enough for some games' random numbers to come out differently). The Pokémon Mini's comes before anything else
-at a cold start. The WonderSwans' is a boot ROM that does nothing else: when it locks itself out, as a boot ROM does,
-the core powers the console on again as it does without one. With Fast Boot the core has it still, but doesn't run
-it, so a state made during the opening goes on either way; one made in another boot ROM is refused.
+A game finds the same console with the opening or without. The Neo Geo Pockets' runs before the cartridge is looked at
+and puts back what it used, and the program always starts at line 161 of the display, as on the console, give or take
+a few clocks (three, measured, which is enough for some games' random numbers to come out differently). The Pokémon
+Mini's comes before anything else at a cold start. The WonderSwans' is a boot ROM that does nothing else: when it
+locks itself out, as a boot ROM does, the core powers the console on again as it does without one. With Fast Boot the
+core has it still, but doesn't run it, so a state made during the opening goes on either way; one made in another boot
+ROM is refused.
 
 Reset starts a game afresh, with the opening. A Neo Geo Pocket program may ask to be resumed when the console is next
 switched on: that's done when the console's memory is loaded from its file, without the opening, and not at a reset.

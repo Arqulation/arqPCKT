@@ -4,7 +4,7 @@
 ;
 ; The opening: ARQNGP, or ARQNGPC on a Color, fading in on two long diamonds that turn together as a chord
 ; arrives, then "Open BIOS" in bands from left to right, and all of it fading (bios/intro/make.py works out each
-; frame; this plays them). Skipped where the core sets INTRO_SKIP (Fast Boot), and when a game is resumed. It
+; frame; this plays them). A button newly pressed ends it. Skipped where the core sets INTRO_SKIP (Fast Boot), and when a game is resumed. It
 ; leaves the display, the sound chip and the RAM it used as it found them, so a game starts the same either way.
 
 .equ INTRO_SKIP	0xfffef0	; 1: no opening (the core sets it)
@@ -12,6 +12,8 @@
 .equ NAME_COLOURS	GLOW + 2 + BANDS	; the name's three colours, a word each,
 .equ NAME_SHADES	NAME_COLOURS + 6		; and its three shades, with a spare
 .equ GLOW_SIZE	BANDS + 12
+; the buttons held, by the last frame: one newly down ends the opening
+.equ INTRO_HELD	GLOW + GLOW_SIZE
 .equ AREA_TILES	AREA_ROWS * 20
 .equ NAME_TILE	1 + AREA_TILES	; where the name's tiles go, then "Open BIOS"'s
 .equ SUB_TILE	NAME_TILE + 14 * 3
@@ -94,6 +96,8 @@ intro:
 	ld.b (PSG_ON),0x55
 	; Each frame: wait for the blank, then its colours, the sound chip's writes,
 	; "Open BIOS"'s map, and the next shapes
+	ld a,(PAD)
+	ld (INTRO_HELD),a
 	lda xiy,introFrames
 	ld bc,INTRO_FRAMES
 .frame:
@@ -128,9 +132,17 @@ intro:
 	calr drawShapes
 .still:
 	pop bc
+	ld a,(PAD)
+	and a,0x7f
+	ld w,(INTRO_HELD)
+	ld (INTRO_HELD),a
+	cpl w
+	and a,w
+	jr nz,.over
 	dec 1,bc					; (which leaves the flags)
 	cp bc,0
 	jrl nz,.frame
+.over:
 	; As it was: the sound chip's pitches 0, then its voices silent (as quiet leaves it, in the same order), the RAM
 	; it used clear, and the display as display leaves it, but black until the game starts (introEnd)
 	ld a,0xc0

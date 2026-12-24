@@ -65,7 +65,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"on Restart.",
 		NULL, "system", { { "Auto", NULL }, { "Open BIOS", NULL }, { NULL, NULL } }, "Auto" },
 	{ "arq_pckt_fast_boot", "Fast Boot", NULL,
-		"Skips arqPCKT's opening, the logo and chord before a game that starts without the console's own BIOS. "
+		"Skips arqPCKT's opening, the logo and chord before a game that starts without the console's own BIOS. Any "
+		"button skips it too. "
 		"Applies on Restart.",
 		NULL, "system", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "disabled" },
 	{ "arq_pckt_ngp_model", "Neo Geo Pocket Model", NULL,

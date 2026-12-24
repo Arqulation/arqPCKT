@@ -5,7 +5,7 @@
 ; The opening: ARQPK on two flat slabs that turn together as a chord arrives, light where they overlap, then "Open
 ; BIOS" from left to right, and all of it fading (bios/intro/make.py has the numbers). It runs before anything else
 ; at a cold start, so the counters and settings a program finds start after it, and leaves the RAM clear and the
-; timers it used at 0. The core sets INTRO_SKIP to go without (Fast Boot).
+; timers it used at 0. A key newly pressed ends it. The core sets INTRO_SKIP to go without (Fast Boot).
 
 .equ INTRO_SKIP	0x0ffe
 .equ TMR256_CNT	0x41		; 256 a second
@@ -20,7 +20,9 @@
 .equ FRAME_TICK	SONG + 5	; when the last frame was due
 .equ SHOWN	SONG + 6		; the columns of the name, then of "Open BIOS", there are
 .equ LINE_STEP	SONG + 8	; an edge's step a column
-.equ INTRO_END	SONG + 10
+.equ KEYS_HELD	SONG + 10	; the keys held when last looked at,
+.equ KEYS_NEW	SONG + 11	; and those pressed since the opening started: any ends it
+.equ INTRO_END	SONG + 12
 
 intro:
 	ld a, [INTRO_SKIP]
@@ -40,6 +42,9 @@ intro:
 	ld [SONG_LEFT], a
 	ld a, #0xaf					; the display on
 	ld [br:LCD_CTRL], a
+	ld a, [br:KEY_PAD]
+	cpl a
+	ld [KEYS_HELD], a
 	ld iy, #introSlabs
 	ld b, #PM_FRAMES
 .turn:							; the slabs turning, the picture darkening, the name coming in
@@ -53,6 +58,7 @@ intro:
 	carl brighter
 	carl frame
 	pop b
+	jrl nz, .over
 	djr nz, .turn
 	ld b, #21					; "Open BIOS", three columns a frame
 .reveal:
@@ -60,12 +66,14 @@ intro:
 	carl subMore
 	carl frame
 	pop b
+	jrl nz, .over
 	djr nz, .reveal
 	ld b, #30
 .hold:
 	push b
 	carl frame
 	pop b
+	jrl nz, .over
 	djr nz, .hold
 	ld b, #16					; and it fades
 .fade:
@@ -76,7 +84,9 @@ intro:
 	carl contrastOut
 	carl frame
 	pop b
+	jrl nz, .over
 	djr nz, .fade
+.over:
 	ld [br:LCD_CTRL], #0xae		; the display off, and time for its dots to turn; the timer as it was; the RAM clear
 	carl frame
 	ld a, #0
@@ -108,9 +118,24 @@ brighter:
 .there:
 	ret
 
-; Until the next frame's time, 18 a second, the song going on
+; Until the next frame's time, 18 a second, the song going on; Z clear once a key has been pressed
 frame:
 	carl song
+	ld a, [br:KEY_PAD]			; (a 0 for each held; the top one is the power key)
+	cpl a
+	and a, #0x7f
+	ld b, a
+	ld a, [KEYS_HELD]
+	cpl a
+	and a, b
+	push a
+	ld a, b
+	ld [KEYS_HELD], a
+	pop a
+	ld b, a
+	ld a, [KEYS_NEW]
+	or a, b
+	ld [KEYS_NEW], a
 	ld a, [FRAME_TICK]
 	ld b, a
 	ld a, [br:TMR256_CNT]
@@ -119,6 +144,8 @@ frame:
 	jrs c, frame
 	ld a, [br:TMR256_CNT]
 	ld [FRAME_TICK], a
+	ld a, [KEYS_NEW]
+	cp a, #0
 	ret
 
 ; The song: the next of the step's three notes each 64th of a second, and the next step when its time is up. Called

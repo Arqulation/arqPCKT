@@ -4,7 +4,7 @@
 ;
 ; The WonderSwans' open boot ROM: the opening, and nothing else. ARQWS, or ARQWSC on a Color, fades in on two flat
 ; slabs that turn together as a chord arrives, then "Open BIOS" from left to right, and all of it fades
-; (bios/intro/make.py works out each step; this plays them). Then it locks itself out, as a boot ROM does by setting
+; (bios/intro/make.py works out each step; this plays them). A button newly pressed ends it. Then it locks itself out, as a boot ROM does by setting
 ; HW_FLAGS bit 0, and the core, which knows this boot ROM for its own, starts the game as it does without one
 ; (src/ws/ws.c's handOver), so a game finds the same console either way.
 ;
@@ -22,6 +22,7 @@
 .equ TOP	0x0056		; the shape's highest and lowest corners
 .equ BOTTOM	0x0058
 .equ SHAPE	0x004a		; the step's shapes: A's middle from the logo's, and two of its corners from its own
+.equ KEYS	0x005a		; the buttons held when last looked at
 .equ CORNERS	0x0060	; a shape's corners, the first again last
 .equ MASKS	0x0100		; a byte's dots from N - 224 on, N 0 to 448
 .equ SPANS	0x0300		; where each line's A starts and ends as drawn, then its B
@@ -104,6 +105,7 @@ start:
 	out 0x00, al				; both screens
 	mov al, 1
 	out 0x14, al				; and the LCD
+	call keys
 
 .step:
 	mov cx, STEP_FRAMES
@@ -115,6 +117,8 @@ start:
 	in al, LCD_LINE
 	cmp al, BLANK
 	jne .wait
+	call keys					; a button newly pressed ends it
+	jnz .end
 	loop .frame
 	cs_lodsb					; what the step has: bit 0 colours, 1 shapes, 2 another column of "Open BIOS", and
 	mov bl, al					; from bit 3 how many ports to write
@@ -163,6 +167,28 @@ start:
 	out 0xa0, al
 .stay:
 	jr .stay
+
+; The buttons, a row at a time: Z clear if one is down that wasn't
+keys:
+	xor bx, bx
+	mov al, 0x10
+.row:
+	mov ah, al
+	out 0xb5, al
+	in al, 0xb5
+	and al, 0x0f
+	shl bx, 4
+	or bl, al
+	mov al, ah
+	shl al, 1
+	jns .row
+	xor al, al
+	out 0xb5, al
+	mov ax, [KEYS]
+	mov [KEYS], bx
+	not ax
+	and ax, bx
+	ret
 
 ; Tiles from AX on, DL by DH of them, to the map at DI
 block:
