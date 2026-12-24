@@ -57,7 +57,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		{ NULL, NULL } }, "own" },
 	{ "arq_pckt_ws_boot", "WonderSwan Boot ROM", NULL,
 		"On: the console's boot ROM runs first, with its logo, as the console starts. It is found in the system folder: MAME's wswan.zip and wscolor.zip, or "
-		"swancrystal_boot.rom. Off: the game starts at once. Applies on Restart.",
+		"swancrystal_boot.rom. Off: arqPCKT's own opening plays instead, unless Fast Boot is on. Applies on Restart.",
 		NULL, "system", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "disabled" },
 	{ "arq_pckt_bios", "BIOS", NULL,
 		"What starts the Neo Geo Pocket's, Neo Geo Pocket Color's and Pokemon mini's games. Auto: the console's own BIOS from the system "
@@ -933,7 +933,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	uint8_t* const boot = bootWanted ? findBios(bootWanted, &bootSize) : NULL;
 	if (bootWanted && !boot) {
 		static char text[512];
-		snprintf(text, sizeof(text), "arqPCKT: %s isn't in the system folder (%s%s%s), so the game starts at once",
+		snprintf(text, sizeof(text), "arqPCKT: %s isn't in the system folder (%s%s%s), so the game starts without it",
 			bootWanted->what, bootWanted->loose, bootWanted->zip ? ", or in " : "", bootWanted->zip ? bootWanted->zip : "");
 		struct retro_message message = { text, 360 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
