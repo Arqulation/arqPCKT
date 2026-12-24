@@ -201,6 +201,7 @@ start:
 	ld (xhl+),xwa
 	djnz b,.vector
 	calr display
+	calr intro					; (the opening: it leaves the display as display does)
 	; The flash chips
 	ld xix,0x200000
 	calr chipType
@@ -224,9 +225,13 @@ start:
 	cp wa,0xa0
 	jr ult,.there
 .settings:
+	calr introEnd
 	calr settings
 	jr .program
 .there:
+	push xhl
+	calr introEnd
+	pop xhl
 	; What the cartridge says of itself
 	ld (CART_START),xhl
 	ld xwa,(0x200020)
@@ -1595,6 +1600,9 @@ font:
 	.font ngpfont.txt
 
 ; ==== The tables the CPU and the programs go through
+
+	.include "ngp-intro.s"
+	.include "intro/ngp.s"
 
 	.org 0xfff800
 ; 256 bytes that look random, for programs that take their random numbers from here (one reads 0xFFF800 on, by

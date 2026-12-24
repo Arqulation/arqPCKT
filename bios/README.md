@@ -1,25 +1,39 @@
 # arqPCKT's open BIOSes
 
-Two BIOSes of arqPCKT's own, built into the core, for a player without the consoles':
+BIOSes of arqPCKT's own, built into the core, for a player without the consoles':
 
 | Image | For | Source |
 | --- | --- | --- |
-| `pokemini.min` (4 KiB) | Pokémon Mini | `pokemini.s` |
-| `ngp.rom` (64 KiB) | Neo Geo Pocket and Neo Geo Pocket Color, one for both | `ngp.s`, `ngpfont.txt` |
+| `pokemini.min` (4 KiB) | Pokémon Mini | `pokemini.s`, `pokemini-intro.s` |
+| `ngp.rom` (64 KiB) | Neo Geo Pocket and Neo Geo Pocket Color, one for both | `ngp.s`, `ngp-intro.s`, `ngpfont.txt` |
+| `ws.rom` (4 KiB) | WonderSwan: the opening alone | `ws.s`, `ws-intro.s` |
+| `wsc.rom` (8 KiB) | WonderSwan Color and SwanCrystal: the opening alone | `wsc.s`, `ws-intro.s` |
 
 The console's own BIOS file, in the system folder, is used before them (System > BIOS, Auto). They run in
-arqPCKT; neither has been tried on a console, and neither shows a logo or an opening.
+arqPCKT; none has been tried on a console.
 
     python3 bios/build.py            # the images, src/openbios-*.c and the test programs
     python3 bios/build.py --check    # whether what's there is what the sources build
 
-`asm.py` is the assembler, with `s1c88.py` and `tlcs900.py` its instruction tables, so building needs Python and
+`asm.py` is the assembler, with `s1c88.py`, `tlcs900.py` and `v30.py` its instruction tables, so building needs Python and
 nothing else. `openbiostest` (CMake's) makes the calls as a game does and checks what each leaves
 (`tests/openbios-*.s`): `openbiostest tests`.
 
 A save state holds what a BIOS was doing, so one made with the console's BIOS doesn't load with the open one, nor
 the other way round. A change that moves a routine called at a frame's end breaks the open BIOS's older states:
 the state's version (`STATE_VERSION`, `src/pckt.c`) should go up with it.
+
+## The openings
+
+Each plays a five-second opening: ARQ and the console's name on two flat shapes that turn together while a chord
+arrives, "Open BIOS", and a fade. System > Fast Boot skips it. `python3 bios/intro/make.py` works out the frames, the
+pictures and the notes (it needs Pillow and the arqulators submodule's font) and writes `intro/*.s`; the players are
+the `*-intro.s` files. Nothing in them is drawn from the consoles' own logos.
+
+A game finds the same console with the opening or without. The Neo Geo Pockets' runs before the cartridge is looked
+at and puts back what it used; only the line the display is on differs. The Pokémon Mini's comes before anything else
+at a cold start. The WonderSwans' is a boot ROM that does nothing else: when it locks itself out, as a boot ROM does,
+the core powers the console on again as it does without one.
 
 ## Where it comes from
 

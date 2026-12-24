@@ -31,15 +31,15 @@ MAME's drivers do. Where arqPCKT does what ares or MAME doesn't, it is listed in
 | Game.com | `.tgc` | `gamecom.zip` (`internal.bin` and `external.bin`), or both loose |
 
 A BIOS file is found by its size and CRC, so in a .zip it may have any name (MAME's or TOSEC's). Games
-inside `.zip` and `.7z` archives open too. A WonderSwan game starts at once, from what the console's
+inside `.zip` and `.7z` archives open too. A WonderSwan game starts from what the console's
 boot ROM leaves when it hands over; no boot ROM is needed.
 
 The Neo Geo Pockets and the Pokémon Mini start without a BIOS file too, on arqPCKT's own open BIOS
 ([bios/](bios/README.md)). The console's own is the surer choice, and is used when it's there (System >
-BIOS picks the open one all the same): the open one shows no logo, its font is its own, and *Metal Slug
-2nd Mission* is reported to want the original. Hold Start as a Neo Geo Pocket game starts to set the
-language and the clock. A save state goes on only with the BIOS it was made with; the games' own saves work
-with either.
+BIOS picks the open one all the same): the open one's font is its own. Without the console's own BIOS, or
+a WonderSwan's boot ROM, a game starts after arqPCKT's own five-second opening; System > Fast Boot skips
+it. Hold Start as a Neo Geo Pocket game starts to set the language and the clock. A save state goes on
+only with the BIOS it was made with; the games' own saves work with either.
 
 ## Options
 

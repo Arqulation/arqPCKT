@@ -211,6 +211,8 @@ Neither changes how the machine runs.
     ports other than these, and the boot ROM's stub at RAM 0x0400 (the work RAM stays as power on
     leaves it, all 0). The Pocket Challenge V2 gets the mono hand-over. The check against ares gives
     ares this same start, through its own port handlers.
+    Before it, unless Fast Boot is on, a boot ROM of arqPCKT's own (bios/ws.s, wsc.s) plays an opening;
+    when it sets HW_FLAGS bit 0 the core powers on again into this same start.
 30. **Where a run ends, and when the buttons are read.** ares's run ends at the frame's end, after
     vblank, inside the catch-up after the CPU's step in which the display gets there; it reads the
     buttons there, and does the rest (the display's next line, the sound's and the serial port's

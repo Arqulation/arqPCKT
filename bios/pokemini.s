@@ -92,6 +92,9 @@ coldStart:						; the batteries just in: nothing is remembered
 	ld sp, #0x2000
 	ld br, #REG
 	ld ep, #0
+	ld xp, #0
+	ld yp, #0
+	carl intro
 	ld [br:SYS_CTRL1], #CONTRAST*4 + 3
 	ld [br:SYS_CTRL3], #0
 	ld [br:SEC_CTRL], #2		; the second counter from 0, and running from now on
@@ -675,3 +678,9 @@ off:
 	ld [br:LCD_CTRL], #0xae
 	carl untilPower
 	jrl warmStart
+
+	.include "intro/pokemini.s"
+	.include "pokemini-intro.s"
+
+	.org INTRO_SKIP
+	.db 0, 0xff

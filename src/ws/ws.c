@@ -208,6 +208,7 @@ static uint8_t systemReadIO(uint8_t port);
 static void systemWriteIO(uint8_t port, uint8_t data);
 static uint8_t cpuReadIO(uint8_t port);
 static void handOver(void);
+static void power(bool boot);
 static void cpuWriteIO(uint8_t port, uint8_t data);
 static uint8_t serialReadIO(uint8_t port);
 static void serialWriteIO(uint8_t port, uint8_t data);
@@ -481,6 +482,10 @@ static void cpuWriteIO(uint8_t port, uint8_t data) {
 		}
 		break;
 	case 0xa0: // HW_FLAGS: once set, bit 0 stays set (the boot ROM locked out)
+		if (ws.bootOpen && (data & 1) && !ws.m.io.cartridgeEnable) {
+			ws.bootDone = true;
+			ws.runEnd = true;
+		}
 		ws.m.io.cartridgeEnable |= data & 1;
 		ws.m.io.cartridgeRomWidth = data >> 2 & 1;
 		ws.m.io.cartridgeRomWait = data >> 3 & 1;
@@ -686,6 +691,10 @@ bool wsRunFrame(uint16_t buttons) {
 		ws.m.polled = 0;
 		v30Instruction();
 	}
+	if (ws.bootDone) {
+		// arqPCKT's own boot ROM has played its opening: the game starts as it does with none
+		power(false);
+	}
 	return ws.newPicture;
 }
 
@@ -740,7 +749,7 @@ static uint32_t roundUp(uint32_t size) {
 	return r;
 }
 
-bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize) {
+bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize, bool open) {
 	wsUnload();
 	if (size < 0x10000 || size > 0x4000000) {
 		return false;
@@ -807,6 +816,7 @@ bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* 
 		}
 		memcpy(ws.boot, boot, bootSize);
 		ws.bootSize = bootWanted;
+		ws.bootOpen = open;
 	}
 	consoleEeprom();
 
@@ -847,6 +857,11 @@ void wsUnload(void) {
 }
 
 void wsPower(void) {
+	power(ws.boot != NULL);
+}
+
+// With the boot ROM or, without, as one leaves the console for the game
+static void power(bool boot) {
 	// What ares's power on leaves as it was: the general DMA's registers, the keypad's rows, the EEPROMs'
 	// contents and write enables, the cartridge's open bus and clock memory, the screen's rotation, the
 	// buttons last polled, the sound filter and the LCD's unknown bits
@@ -900,9 +915,10 @@ void wsPower(void) {
 	ws.m.ran = 0;
 	ws.m.polled = 0;
 	ws.m.framed = 1;
-	if (!ws.boot) {
+	if (!boot) {
 		handOver();
 	}
+	ws.bootDone = false;
 }
 
 // Not ares's (docs/OPEN.md): without a boot ROM, ares starts the game with the bus as power on leaves it,

@@ -160,8 +160,18 @@ void pcktSetRecompiler(bool on) {
 	ngpJitWanted(on);
 }
 
+static bool fastBoot;
+
+void pcktSetFastBoot(bool on) {
+	fastBoot = on;
+}
+
 const uint8_t* pcktOpenBios(enum PcktSystem system) {
 	return isPokemonMini(system) ? openBiosPokemonMini : isNeoGeoPocket(system) ? openBiosNeoGeoPocket : NULL;
+}
+
+bool pcktHasOpening(enum PcktSystem system) {
+	return pcktOpenBios(system) || system == PCKT_WONDERSWAN || system == PCKT_WONDERSWAN_COLOR;
 }
 
 bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t romSize,
@@ -188,11 +198,23 @@ bool pcktLoad(struct Pckt* p, enum PcktSystem system, const uint8_t* rom, size_t
 		p->bios[i] = copy(open ? open : bios[i], wanted);
 		p->biosSize[i] = wanted;
 		ok = ok && p->bios[i];
+		if (open && fastBoot && p->bios[i]) {
+			// The open BIOS's byte that skips its opening (bios/ngp-intro.s INTRO_SKIP, bios/pokemini.s)
+			uint32_t const skip = isNeoGeoPocket(system) ? OPEN_BIOS_NGP_SKIP : OPEN_BIOS_PM_SKIP;
+			p->bios[i][skip] = 1;
+		}
 	}
 	if (ok && isWonderSwan(system)) {
 		enum WsModel const model = swanModel(system);
-		bool const boot = model != WS_POCKET_CHALLENGE_V2 && bootRom && bootRomSize == bootRoms[model].size;
-		ok = wsLoad(model, rom, romSize, boot ? bootRom : NULL, boot ? bootRomSize : 0);
+		if (model != WS_POCKET_CHALLENGE_V2 && bootRom && bootRomSize == bootRoms[model].size) {
+			ok = wsLoad(model, rom, romSize, bootRom, bootRomSize, false);
+		} else if (pcktHasOpening(system) && !fastBoot) {
+			bool const mono = model == WS_WONDERSWAN;
+			ok = wsLoad(model, rom, romSize, mono ? openBiosWonderSwan : openBiosWonderSwanColor,
+				mono ? sizeof openBiosWonderSwan : sizeof openBiosWonderSwanColor, true);
+		} else {
+			ok = wsLoad(model, rom, romSize, NULL, 0, false);
+		}
 	}
 	if (ok && isNeoGeoPocket(system)) {
 		ok = ngpLoad(system == PCKT_NEOGEO_POCKET ? NGP_MONO : NGP_COLOR, rom, romSize, p->bios[0], p->biosSize[0], p->openBios);

@@ -29,6 +29,8 @@ set(CORE_SOURCES
 	src/ngp/a64/backend.c
 	src/openbios-ngp.c
 	src/openbios-pokemini.c
+	src/openbios-ws.c
+	src/openbios-wsc.c
 	src/pokemini/pm.c
 	src/pokemini/pmprc.c
 	src/gamecom/gc.c

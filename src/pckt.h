@@ -133,6 +133,10 @@ bool pcktHasRecompiler(enum PcktSystem system);
 // Whether the game loaded shows on a black-and-white screen (which p->palette colours)
 bool pcktMonochrome(const struct Pckt* p);
 void pcktSetRecompiler(bool on);
+// The openings the open BIOSes play (and, for a WonderSwan without its boot ROM, a boot ROM of arqPCKT's own that
+// does only that): whether a system has one, and Fast Boot, no opening from the next pcktLoad
+bool pcktHasOpening(enum PcktSystem system);
+void pcktSetFastBoot(bool on);
 
 // Which WonderSwan the WonderSwans' games run on, from the next pcktLoad: each on its own (a WonderSwan game
 // on a WonderSwan, a Color game on a Color), every one on a WonderSwan Color, or every one on a SwanCrystal

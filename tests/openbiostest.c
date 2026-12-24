@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static uint8_t biosPokemonMini[0x1000], biosNeoGeoPocket[0x10000];
+
 static int failures;
 
 static void check(bool ok, const char* what, int step, unsigned got, unsigned wanted) {
@@ -81,7 +83,7 @@ static const struct {
 static void pokemonMini(const char* folder) {
 	size_t size;
 	uint8_t* const rom = readFile(folder, "openbios-pokemini.min", &size);
-	if (!rom || !pmLoad(rom, size, openBiosPokemonMini, sizeof openBiosPokemonMini)) {
+	if (!rom || !pmLoad(rom, size, biosPokemonMini, sizeof biosPokemonMini)) {
 		printf("openbios-pokemini.min couldn't be loaded\n");
 		failures++;
 		free(rom);
@@ -165,7 +167,7 @@ static void neoGeoPocket(const char* folder, enum NgpModel model, uint8_t system
 	if (rom) {
 		rom[0x23] = system;
 	}
-	if (!rom || !ngpLoad(model, rom, size, openBiosNeoGeoPocket, sizeof openBiosNeoGeoPocket, true)) {
+	if (!rom || !ngpLoad(model, rom, size, biosNeoGeoPocket, sizeof biosNeoGeoPocket, true)) {
 		printf("openbios-ngp.ngc couldn't be loaded\n");
 		failures++;
 		free(rom);
@@ -265,7 +267,7 @@ static void settings(const char* folder) {
 	printf("The settings screen\n");
 	size_t size;
 	uint8_t* const rom = readFile(folder, "openbios-ngp.ngc", &size);
-	bool const ok = rom && ngpLoad(NGP_COLOR, rom, size, openBiosNeoGeoPocket, sizeof openBiosNeoGeoPocket, true);
+	bool const ok = rom && ngpLoad(NGP_COLOR, rom, size, biosNeoGeoPocket, sizeof biosNeoGeoPocket, true);
 	free(rom);
 	check(ok, "loading", 0, 0, 1);
 	// Year, month and day in BCD, the day they become, and its day of the week
@@ -301,6 +303,11 @@ static void settings(const char* folder) {
 
 int main(int argc, char** argv) {
 	const char* const folder = argc > 1 ? argv[1] : "tests";
+	// The openings skipped: the tests count frames from the start
+	memcpy(biosPokemonMini, openBiosPokemonMini, sizeof biosPokemonMini);
+	biosPokemonMini[OPEN_BIOS_PM_SKIP] = 1;
+	memcpy(biosNeoGeoPocket, openBiosNeoGeoPocket, sizeof biosNeoGeoPocket);
+	biosNeoGeoPocket[OPEN_BIOS_NGP_SKIP] = 1;
 	pokemonMini(folder);
 	pcktSetRecompiler(argc > 2 && !strcmp(argv[2], "recompiler"));
 	neoGeoPocket(folder, NGP_MONO, 0x00);

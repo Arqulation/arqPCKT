@@ -64,6 +64,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"folder, and without one arqPCKT's open BIOS. Open BIOS: arqPCKT's, whatever the system folder holds. Applies "
 		"on Restart.",
 		NULL, "system", { { "Auto", NULL }, { "Open BIOS", NULL }, { NULL, NULL } }, "Auto" },
+	{ "arq_pckt_fast_boot", "Fast Boot", NULL,
+		"Skips arqPCKT's opening, the logo and chord before a game that starts without the console's own BIOS. "
+		"Applies on Restart.",
+		NULL, "system", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "disabled" },
 	{ "arq_pckt_ngp_model", "Neo Geo Pocket Model", NULL,
 		"Which console plays black-and-white Neo Geo Pocket games: a Neo Geo Pocket, or a Neo Geo Pocket Color, "
 		"as many were played (it runs ngpcbios.rom, and shares the Color's settings and clock). Applies on "
@@ -424,6 +428,7 @@ static void showOptions(void) {
 		{ "arq_pckt_console_memory", neoGeoPocket || pokemonMini || swan },
 		{ "arq_pckt_ngp_model", system == PCKT_NEOGEO_POCKET || (system == PCKT_NEOGEO_POCKET_COLOR && ngpMonoGame) },
 		{ "arq_pckt_bios", pcktOpenBios(system) != NULL },
+		{ "arq_pckt_fast_boot", pcktHasOpening(system) },
 		{ "arq_pckt_lcd_ghosting", true },
 		{ "arq_pckt_palette", pcktMonochrome(&pckt) },
 		{ "arq_pckt_rumble", pokemonMini },
@@ -919,6 +924,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 	}
 	pcktSetRecompiler(!optionIs(environ_cb, "arq_pckt_cpu_core", "interpreter"));
+	pcktSetFastBoot(optionIs(environ_cb, "arq_pckt_fast_boot", "enabled"));
 	pcktSetSwan(optionIs(environ_cb, "arq_pckt_ws_model", "crystal") ? PCKT_SWAN_CRYSTAL
 		: optionIs(environ_cb, "arq_pckt_ws_model", "color") ? PCKT_SWAN_COLOR : PCKT_SWAN_OWN);
 	// The WonderSwans' boot ROM, if wanted and found

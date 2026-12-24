@@ -203,6 +203,8 @@ struct Ws {
 	uint32_t sramSize, sramMask;
 	uint8_t* boot;
 	uint32_t bootSize;
+	// It's arqPCKT's own, and has just finished (never so between frames, so not the machine's state)
+	bool bootOpen, bootDone;
 	bool hasSram, hasEeprom, hasRtc, hasFlash, hasKarnak, wordWidth, vertical;
 	uint32_t iramSize; // 16K on the mono SoC, 64K on the Color's
 	// The parts this cartridge has, in ares's order, each one's clock scale, and the earliest time
@@ -225,7 +227,8 @@ extern struct Ws ws;
 
 // Loads a game for a model (the ROM copied); false if it's too small (under 64K). The boot ROM (4K for
 // the mono models, 8K for the Color and SwanCrystal) may be NULL.
-bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize);
+// boot: a boot ROM to run first, or NULL; open that it's arqPCKT's own, which leaves starting the game to the core
+bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* boot, size_t bootSize, bool open);
 void wsUnload(void);
 void wsPower(void);
 // Runs until the display has drawn the picture's 144 lines (at line 144, where vblank begins), the

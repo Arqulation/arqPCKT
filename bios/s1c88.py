@@ -29,6 +29,17 @@ for i, r in enumerate(R8):
     for j, m in enumerate(["[ix+n]", "[iy+n]"]):
         add("ld %s,%s" % (r, m), 0xCE, 0x40 + 8 * i + j, "n")
         add("ld %s,%s" % (m, r), 0xCE, 0x44 + 8 * i + j, "n")
+for j, m in enumerate(["[ix+l]", "[iy+l]"]):
+    for i, r in enumerate(R8):
+        add("ld %s,%s" % (r, m), 0xCE, 0x42 + 8 * i + j)
+    for i, op in enumerate(["add", "adc", "sub", "sbc", "and", "or", "cp", "xor"]):
+        add("%s a,%s" % (op, m), 0xCE, 0x02 + 8 * i + j)
+for i, t in enumerate(["ix,ba", "ix,hl", "iy,ba", "iy,hl"]):
+    add("add " + t, 0xCF, 0x40 + i)
+for i, s in enumerate(R16):
+    add("add ba," + s, 0xCF, i)
+    add("add hl," + s, 0xCF, 0x20 + i)
+    add("ld %s,[iy]" % s, 0xCF, 0xD8 + i)
 for i, d in enumerate(["[ix]", "[hl]", "[iy]", "[br:n]"]):
     for j, s in enumerate(R8):
         add("ld %s,%s" % (d, s), 0x60 + 8 * i + j, *("n" if d == "[br:n]" else ""))
@@ -74,7 +85,7 @@ for text, code in {"cars r": (0xF0, "r"), "jrs r": (0xF1, "r"), "carl R": (0xF2,
                    "int [n]": (0xFC, "n"), "jp [n]": (0xFD, "n"), "nop": (0xFF,), "ld br,#n": (0xB4, "n"),
                    "bit a,#n": (0x96, "n"), "bit b,#n": (0x97, "n"), "bit [hl],#n": (0x95, "n"),
                    "ex ba,hl": (0xC8,), "ex a,b": (0xCC,), "halt": (0xCE, 0xAE), "slp": (0xCE, 0xAF),
-                   "sll a": (0xCE, 0x84), "srl a": (0xCE, 0x8C), "cpl a": (0xCE, 0xA0),
+                   "sll a": (0xCE, 0x84), "srl a": (0xCE, 0x8C), "rr a": (0xCE, 0x98), "cpl a": (0xCE, 0xA0),
                    "inc [hl]": (0x86,), "dec [hl]": (0x8E,), "ld a,br": (0xCE, 0xC0), "ld a,sc": (0xCE, 0xC1),
                    "ld sp,#w": (0xCF, 0x6E, "w"), "push all": (0xCF, 0xB8), "push ale": (0xCF, 0xB9),
                    "pop all": (0xCF, 0xBC), "pop ale": (0xCF, 0xBD)}.items():
@@ -90,6 +101,8 @@ def kind(op, operand):
         return "#", operand[1:]
     if o.startswith("[br:"):
         return "[br:n]", operand.strip()[4:-1]
+    if o in ("[ix+l]", "[iy+l]"):
+        return o, None
     if o[:4] in ("[sp+", "[ix+", "[iy+"):
         return o[:4] + "n]", operand.strip()[1:-1].split("+", 1)[1]
     if o.startswith("[") and o not in ("[hl]", "[ix]", "[iy]"):
