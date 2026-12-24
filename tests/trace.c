@@ -6,7 +6,7 @@
 #include <string.h>
 #define M ngp.m
 uint8_t tracePeek(uint32_t a);
-FILE* traceOut; unsigned long traceFrame;
+FILE* traceOut; unsigned long traceFrame; unsigned long traceStartFrame = ~0ul, traceAlignFrame = ~0ul; // (the frame of the game's first vertical blank interrupt)
 static int inBios = 1, irqFlag, started; static uint32_t prevPc;
 struct Rec { int kind; uint32_t target, from, fn; uint32_t in[8], in3[4]; unsigned nw; uint32_t wa[48], wd[48]; uint8_t ws[48]; unsigned long frame; };
 static struct Rec stack[8]; static int depth;
@@ -48,6 +48,9 @@ void traceWrite(unsigned size, uint32_t a, uint32_t d) {
 	if (r->nw < 48) { r->wa[r->nw] = a; r->wd[r->nw] = d; r->ws[r->nw] = size; } r->nw++;
 }
 static void dumpStart(uint32_t pc) {
+	// PCKT_RTC=YYMMDDhhmmssW (BCD, W the weekday from Sunday 0): both BIOSes' games find the same clock, from the start
+	{ const char* t = getenv("PCKT_RTC"); if (t && strlen(t) >= 13) { unsigned v[7]; for (int i = 0; i < 6; i++) v[i] = (unsigned) ((t[i * 2] - '0') << 4 | (t[i * 2 + 1] - '0')); v[6] = (unsigned) (t[12] - '0');
+		M.rtc.year = (uint8_t) v[0]; M.rtc.month = (uint8_t) v[1]; M.rtc.day = (uint8_t) v[2]; M.rtc.hour = (uint8_t) v[3]; M.rtc.minute = (uint8_t) v[4]; M.rtc.second = (uint8_t) v[5]; M.rtc.weekday = (uint8_t) v[6]; M.rtc.counter = 0; M.rtc.enable = 1; } }
 	fprintf(traceOut, "IOSTATE"); for (int i = 0; i < 256; i++) if (ioLast[i]) fprintf(traceOut, " %02x=%02x", i, ioLast[i] & 0xff); fputc('\n', traceOut);
 	fprintf(traceOut, "START pc %06x frame %lu rfp %u iff %u sr-flags c%u z%u", pc, traceFrame, M.cpu.rfp, M.cpu.iff, M.cpu.cf, M.cpu.zf);
 	for (int b = 0; b < 4; b++) for (int i = 0; i < 4; i++) fprintf(traceOut, " b%d%d=%08x", b, i, M.cpu.bank[b][i]);
@@ -64,12 +67,14 @@ void traceBoundary(void) {
 	if (!spinInit) { spinInit = 1; if (getenv("PCKT_SPIN")) spinFrom = strtoul(getenv("PCKT_SPIN"), 0, 10); }
 	if (traceFrame >= spinFrom) spinNote(pcHist, pcAt, pc);
 	if (traceFrame == spinFrom || traceFrame == spinFrom + 1) { static int lastLine = -1; int ln = tracePeek(0x8009); if (ln != lastLine) { lastLine = ln; fprintf(traceOut, "LN %lu %d pc %06x iff %u\n", traceFrame, ln, pc, M.cpu.iff); } }
-	if (!started && ((pc >= 0x200000 && pc < 0x400000) || (pc >= 0x800000 && pc < 0xa00000))) { started = 1; dumpStart(pc); }
+	if (!started && ((pc >= 0x200000 && pc < 0x400000) || (pc >= 0x800000 && pc < 0xa00000))) { started = 1; traceStartFrame = traceFrame; dumpStart(pc); }
 	if (!inBios && in && depth < 8) {
 		struct Rec* r = &stack[depth++]; memset(r, 0, sizeof *r);
 		uint8_t op = tracePeek(prevPc);
 		r->kind = irqFlag ? 0 : (op >= 0xf8 ? 1 : 2); r->target = pc; r->from = prevPc; r->frame = traceFrame;
 		r->fn = r->kind == 1 ? op & 7 : 0; regs(r->in); for (int i = 0; i < 4; i++) r->in3[i] = M.cpu.bank[3][i];
+		{ static int all = -1; if (all < 0) all = getenv("PCKT_CALLS") != NULL; if (all && started && r->kind) fprintf(traceOut, "FN %lu %s %06x %02x\n", traceFrame, r->kind == 1 ? "swi" : "call", pc, (r->in3[0] >> 8) & 0xff); }
+		if (r->kind == 0 && started && traceAlignFrame == ~0ul && tracePeek(0x8009) >= 152) traceAlignFrame = traceFrame;
 		if (r->kind == 0) { int k; for (k = 0; k < irqN && irqTarget[k] != pc; k++) ; if (k == irqN && irqN < 256) irqTarget[irqN++] = pc; if (k < 256) irqCount[k]++; }
 	} else if (inBios && !in && depth) {
 		struct Rec* r = &stack[--depth];
@@ -92,6 +97,7 @@ void traceBoundary(void) {
 	inBios = in; irqFlag = 0; prevPc = pc;
 }
 void traceEnd(void) {
+	fprintf(traceOut, "ALIGN start %lu vblank %lu\n", traceStartFrame, traceAlignFrame);
 	fprintf(traceOut, "GAMEREADS marker %lu greys %lu first %08x %08x\n", probeReads[0], probeReads[1], probeFirst[0], probeFirst[1]);
 	if (spinFrom != ~0ul) { spinTop("SPINPC", pcHist, pcAt); spinTop("SPINRD", rdHist, rdAt); }
 	for (int k = 0; k < irqN; k++) fprintf(traceOut, "IRQ %06x %lu\n", irqTarget[k], irqCount[k]);
