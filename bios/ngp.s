@@ -55,6 +55,8 @@
 ; ---- The display (K1GE, and K2GE in the Color)
 .equ LCD_IRQ	0x8000
 .equ WINDOW	0x8002		; left, top, width, height
+; (the line the display is on, 152 and up in the vertical blank)
+.equ LCD_AT	0x8009
 .equ LCD_STATUS	0x8010		; bit 6: in the vertical blank
 .equ LCD_CTRL	0x8012
 .equ SPRITE_X	0x8020
@@ -277,6 +279,13 @@ start:
 	; The byte to the Z80 left at FE, the console's sign that its sound is ready: programs that load a sound
 	; program of their own read it before they tell it anything, and go no further without it
 	ld.b (Z80_PORT),0xfe
+	; A program always starts at the same line of the display, 161 as on the console, whether or not the opening
+	; played: some time their start by the vertical blank, or count while they wait for it, and draw their random
+	; numbers from that. The prescaler starts again there too, for the timers
+.line:
+	cp.b (LCD_AT),161
+	jr nz,.line
+	ld.b (TRUN),0
 	; The interrupts as a program finds them: the vertical blank's at level 4 and the Z80's at 5 (none comes
 	; until it says ei), the power button's on, and the watchdog's
 	ld.b (INTE45),0xdc

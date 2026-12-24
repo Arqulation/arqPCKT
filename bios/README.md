@@ -31,7 +31,8 @@ pictures and the notes (it needs Pillow and the arqulators submodule's font) and
 the `*-intro.s` files. Nothing in them is drawn from the consoles' own logos.
 
 A game finds the same console with the opening or without. The Neo Geo Pockets' runs before the cartridge is looked
-at and puts back what it used; only the line the display is on differs. The Pokémon Mini's comes before anything else
+at and puts back what it used, and the program always starts at line 161 of the display, as on the console, give or
+take a few clocks (three, measured, which is enough for some games' random numbers to come out differently). The Pokémon Mini's comes before anything else
 at a cold start. The WonderSwans' is a boot ROM that does nothing else: when it locks itself out, as a boot ROM does,
 the core powers the console on again as it does without one.
 
@@ -110,6 +111,8 @@ either a register setting or a value written here.
 | Pokémon mini 2A (contrast shown) | Takes the PRC off the panel while the contrast is sent; A 80 and Z clear if it was copying, else A 81 and Z set | What a game gets back on the console |
 | Pokémon mini 3F (PRC rate) | Keeps the register's other bits; A the rate as written to 0x81 | What a game gets back on the console |
 
-Most games' saves come out the same as on the console. Of the 25 that don't, the ones looked at differ in bytes
-that hold the date, or that follow from it. The console's file in the trace kit has its clock at 1 January 1999,
-and the open BIOS starts its own at noon on 1 January 2000.
+Most games' saves come out the same as on the console. With the same clock and the same button presses, 13 dumps'
+don't. Eleven of those also change when the buttons are pressed one frame later: they hold times or random numbers.
+The other two save memory they never set, so they keep what the BIOS left in it: with the console's leftovers put there
+one comes out the same and the other all but one byte. The open BIOS leaves that memory clear. (The console's file in
+the trace kit has its clock at 1 January 1999, and the open BIOS starts its own at noon on 1 January 2000.)

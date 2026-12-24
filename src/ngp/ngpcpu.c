@@ -601,7 +601,9 @@ static inline bool cpuBoundary(void) {
 		// presses it for the player when the halt is in the BIOS
 		if (ngpPrivilegedMode() && !M.controls.power) {
 			M.controls.power = 1;
-			M.pollPowerButtonSkipCounter = 6000; // half a second, about 30 frames of 198 lines
+			// Half a second, about 30 frames of 198 lines. The open BIOS starts a game sooner than that, and
+			// the game would find the button still held: two frames are enough to wake it
+			M.pollPowerButtonSkipCounter = ngp.openBios ? 400 : 6000;
 		}
 		cpuStep(16);
 		return false;
