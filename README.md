@@ -86,6 +86,8 @@ Pocket Challenge V2 has no link port, and the Game Master and the Game.com have 
 
 ## Controls
 
+The left stick presses the D-pad too, on every console (Input > Left Stick as D-Pad, on by default).
+
 The buttons are laid out on a RetroPad as ares's own frontend lays them out, with the WonderSwan's
 Sound button, which ares leaves off, on Select:
 

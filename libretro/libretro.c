@@ -5,6 +5,7 @@
 #include "linkmodes.h"
 #include "options.h"
 #include "pckt.h"
+#include "stickdpad.h"
 
 #include <file/archive_file.h>
 #include <file/file_path.h>
@@ -88,6 +89,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The colours a black-and-white screen is shown in: greys as the console's, or tinted.",
 		NULL, "video", { { "grey", "Grey" }, { "green", "Green" }, { "blue", "Blue" }, { "amber", "Amber" },
 		{ "inverted", "Inverted" }, { NULL, NULL } }, "grey" },
+	{ "arq_pckt_left_stick_dpad", "Left Stick as D-Pad", NULL,
+		"The left stick presses the D-pad too. Off: the game ignores the left stick.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_pckt_rumble", "Rumble", NULL,
 		"The Pokemon mini's rumble motor runs the controller's rumble.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
@@ -432,6 +436,7 @@ static void showOptions(void) {
 		{ "arq_pckt_fast_boot", pcktHasOpening(system) },
 		{ "arq_pckt_lcd_ghosting", true },
 		{ "arq_pckt_palette", pcktMonochrome(&pckt) },
+		{ "arq_pckt_left_stick_dpad", true },
 		{ "arq_pckt_rumble", pokemonMini },
 		{ "arq_pckt_eeprom", pokemonMini },
 		{ "arq_pckt_link_mode", pcktHasLink(system) },
@@ -448,6 +453,12 @@ static void showOptions(void) {
 static struct retro_rumble_interface rumble;
 static bool rumbleOn, rumbleShown;
 
+// Left Stick as D-Pad, and the players whose buttons are named (describeButtons)
+static bool stickDpad = true;
+static unsigned playersNamed;
+
+static void describeButtons(unsigned players);
+
 static void readOptions(void) {
 	pckt.rawFrames = optionIs(environ_cb, "arq_pckt_lcd_ghosting", "disabled");
 	static const struct OptionChoice palettes[] = {
@@ -457,6 +468,13 @@ static void readOptions(void) {
 	pckt.palette = (enum PcktPalette) optionChoice(environ_cb, "arq_pckt_palette", palettes,
 		sizeof palettes / sizeof *palettes, PCKT_PALETTE_GREY);
 	rumbleOn = !optionIs(environ_cb, "arq_pckt_rumble", "disabled");
+	bool const stick = !optionIs(environ_cb, "arq_pckt_left_stick_dpad", "disabled");
+	if (stick != stickDpad) {
+		stickDpad = stick;
+		if (playersNamed) {
+			describeButtons(playersNamed);
+		}
+	}
 	static const struct OptionChoice layouts[] = {
 		{ "side", SCREENS_SIDE }, { "stacked", SCREENS_STACKED }, { "player1", SCREENS_PLAYER1 }, { "player2", SCREENS_PLAYER2 },
 	};
@@ -577,8 +595,6 @@ static const struct Button gamecomButtons[] = {
 static const struct Button* buttons;
 static size_t buttonCount;
 
-static void describeButtons(unsigned players);
-
 static void setButtons(enum PcktSystem system) {
 	buttons = NULL;
 	buttonCount = 0;
@@ -604,13 +620,34 @@ static void setButtons(enum PcktSystem system) {
 	describeButtons(1);
 }
 
-// The buttons named for RetroArch's remapping: player 1's, and with Link Mode Together player 2's too
+// The buttons a player holds, a bit each at its RETRO_DEVICE_ID_JOYPAD_* number, the left stick's directions
+// with the d-pad's (no console here has a stick of its own to read). A WonderSwan turned upright turns its
+// pads after this, so the stick turns with them.
+static unsigned padHeld(unsigned port) {
+	unsigned held = stickDpad ? stickDpadHeld(input_state_cb, port) : 0;
+	for (size_t i = 0; i < buttonCount; i++) {
+		if (input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, buttons[i].id)) {
+			held |= 1u << buttons[i].id;
+		}
+	}
+	return held;
+}
+
+// The buttons named for RetroArch's remapping: player 1's, and with Link Mode Together player 2's too;
+// and the left stick where it presses the d-pad
 static void describeButtons(unsigned players) {
-	struct retro_input_descriptor descriptors[2 * 16 + 1];
+	struct retro_input_descriptor descriptors[2 * (16 + 2) + 1];
+	playersNamed = players;
 	size_t n = 0;
 	for (unsigned port = 0; port < players; port++) {
 		for (size_t i = 0; i < buttonCount && i < 16; i++) {
 			descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, buttons[i].name };
+		}
+		if (stickDpad && buttonCount) {
+			descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+				RETRO_DEVICE_ID_ANALOG_X, "Left / Right" };
+			descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+				RETRO_DEVICE_ID_ANALOG_Y, "Up / Down" };
 		}
 	}
 	descriptors[n] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
@@ -685,8 +722,9 @@ void retro_run(void) {
 	}
 	input_poll_cb();
 	uint16_t held = 0;
+	unsigned const pad = padHeld(0);
 	for (size_t i = 0; i < buttonCount; i++) {
-		if (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id)) {
+		if (pad >> buttons[i].id & 1) {
 			held |= buttons[i].bit;
 		}
 	}
@@ -706,8 +744,9 @@ void retro_run(void) {
 	arqCableFrameBegin();
 	if (arqPairRunning()) {
 		int16_t second[16] = { 0 }; // the system's buttons, as player 2 holds them
+		unsigned const secondPad = padHeld(1);
 		for (size_t i = 0; i < buttonCount; i++) {
-			second[buttons[i].id] = input_state_cb(1, RETRO_DEVICE_JOYPAD, 0, buttons[i].id);
+			second[buttons[i].id] = secondPad >> buttons[i].id & 1;
 		}
 		arqPairFrameStart(second);
 	}
