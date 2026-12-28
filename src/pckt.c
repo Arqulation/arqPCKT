@@ -500,6 +500,12 @@ void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size) {
 	return NULL;
 }
 
+uint8_t* pcktSoundRam(struct Pckt* p, size_t* size) {
+	bool const has = isNeoGeoPocket(p->system);
+	*size = has ? sizeof ngp.m.apu.ram : 0;
+	return has ? ngp.m.apu.ram : NULL;
+}
+
 const char* pcktSaveFileExtension(const struct Pckt* p) {
 	return isNeoGeoPocket(p->system) ? "ngf" : NULL;
 }
