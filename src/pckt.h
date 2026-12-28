@@ -46,6 +46,9 @@ struct PcktSystemInfo {
 const struct PcktSystemInfo* pcktSystemInfo(enum PcktSystem system);
 // The system a file with this extension (no dot, any case) is for; PCKT_SYSTEMS for none.
 enum PcktSystem pcktSystemFor(const char* extension);
+// What a game is for when it says so itself: a Neo Geo Pocket cartridge's header names the console,
+// whatever its file is called (colour games are often .ngp)
+enum PcktSystem pcktSystemForGame(enum PcktSystem system, const uint8_t* rom, size_t size);
 
 #define PCKT_MAX_WIDTH 224
 #define PCKT_MAX_HEIGHT 160

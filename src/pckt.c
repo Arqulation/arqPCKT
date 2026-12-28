@@ -108,6 +108,10 @@ enum PcktSystem pcktSystemFor(const char* extension) {
 	return PCKT_SYSTEMS;
 }
 
+enum PcktSystem pcktSystemForGame(enum PcktSystem system, const uint8_t* rom, size_t size) {
+	return system == PCKT_NEOGEO_POCKET && size > 0x23 && rom[0x23] == 0x10 ? PCKT_NEOGEO_POCKET_COLOR : system;
+}
+
 static uint8_t* copy(const uint8_t* data, size_t size) {
 	uint8_t* const c = malloc(size);
 	if (c) {

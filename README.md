@@ -24,7 +24,7 @@ MAME's drivers do. Where arqPCKT does what ares or MAME doesn't, it is listed in
 | --- | --- | --- |
 | WonderSwan, WonderSwan Color, SwanCrystal | `.ws`, `.wsc` | None needed |
 | Pocket Challenge V2 | `.pc2` | None needed |
-| Neo Geo Pocket | `.ngp` | `ngp_bios.ngp`, or in `ngp.zip`; or none |
+| Neo Geo Pocket | `.ngp` (a colour game named so plays on the Color) | `ngp_bios.ngp`, or in `ngp.zip`; or none |
 | Neo Geo Pocket Color | `.ngc`, `.npc` | `ngpcbios.rom`, or in `ngpc.zip` or `ngp.zip`; or none |
 | Pokémon Mini | `.min` | `bios.min`, or in `pokemini.zip`; or none |
 | Game Master | `.bin` | `gmaster.zip` (`d78c11agf_e19.u1`) |

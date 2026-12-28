@@ -942,6 +942,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
+	system = pcktSystemForGame(system, data, size);
 	ngpMonoGame = system == PCKT_NEOGEO_POCKET && optionIs(environ_cb, "arq_pckt_ngp_model", "color");
 	if (ngpMonoGame) {
 		system = PCKT_NEOGEO_POCKET_COLOR;
