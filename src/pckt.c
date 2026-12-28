@@ -587,17 +587,6 @@ void pcktConsoleClear(struct Pckt* p) {
 	pcktReset(p);
 }
 
-// A state: "PCKT", its version, the system, the frame count and the sound's carry, the last frame drawn
-// (lastFrame), then the machine's
-enum { STATE_VERSION = 7, STATE_HEADER = 4 + 4 + 4 + 8 + 8,
-	STATE_SIZE = STATE_HEADER + PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT * 4 };
-
-size_t pcktStateSize(const struct Pckt* p) {
-	return STATE_SIZE + (isWonderSwan(p->system) ? wsStateSize() : isNeoGeoPocket(p->system) ? ngpStateSize()
-		: isPokemonMini(p->system) ? pmStateSize() : isGameMaster(p->system) ? gmStateSize()
-		: isGamecom(p->system) ? gcStateSize() : 0);
-}
-
 static void put32(uint8_t* at, uint32_t v) {
 	for (int i = 0; i < 4; i++) {
 		at[i] = (uint8_t) (v >> 8 * i);
@@ -606,6 +595,41 @@ static void put32(uint8_t* at, uint32_t v) {
 
 static uint32_t get32(const uint8_t* at) {
 	return (uint32_t) at[0] | (uint32_t) at[1] << 8 | (uint32_t) at[2] << 16 | (uint32_t) at[3] << 24;
+}
+
+// A state: "PCKT", its version, the system, the frame count and the sound's carry, the last frame drawn
+// (lastFrame: the pixels of the system's screen; up to version 7, room for the largest one's), then the
+// machine's
+enum { STATE_VERSION = 8, STATE_VERSION_WIDE = 7, STATE_HEADER = 4 + 4 + 4 + 8 + 8 };
+
+// The bytes of lastFrame in a state
+static size_t lastFrameSize(enum PcktSystem system, uint32_t version) {
+	if (version == STATE_VERSION_WIDE) {
+		return PCKT_MAX_WIDTH * PCKT_MAX_HEIGHT * 4;
+	}
+	// A Pokemon mini blends its frames itself
+	size_t const pixels = isWonderSwan(system) ? WS_WIDTH * WS_HEIGHT
+		: isNeoGeoPocket(system) ? NGP_WIDTH * NGP_HEIGHT : isGameMaster(system) ? GM_WIDTH * GM_HEIGHT
+		: isGamecom(system) ? GC_WIDTH * GC_HEIGHT : 0;
+	return pixels * 4;
+}
+
+static size_t machineStateSize(const struct Pckt* p) {
+	return isWonderSwan(p->system) ? wsStateSize() : isNeoGeoPocket(p->system) ? ngpStateSize()
+		: isPokemonMini(p->system) ? pmStateSize() : isGameMaster(p->system) ? gmStateSize()
+		: isGamecom(p->system) ? gcStateSize() : 0;
+}
+
+size_t pcktStateSize(const struct Pckt* p) {
+	return STATE_HEADER + lastFrameSize(p->system, STATE_VERSION) + machineStateSize(p);
+}
+
+size_t pcktStateSizeOf(const struct Pckt* p, const uint8_t* data, size_t size) {
+	uint32_t const version = size < STATE_HEADER || memcmp(data, "PCKT", 4) ? 0 : get32(data + 4);
+	if (version != STATE_VERSION && version != STATE_VERSION_WIDE) {
+		return 0;
+	}
+	return STATE_HEADER + lastFrameSize(p->system, version) + machineStateSize(p);
 }
 
 // The system, and whether it runs the open BIOS: a state made inside one BIOS can't go on in another. Above them,
@@ -622,50 +646,55 @@ bool pcktSave(const struct Pckt* p, uint8_t* data) {
 	put32(data + 12, (uint32_t) p->frame);
 	put32(data + 16, (uint32_t) (p->frame >> 32));
 	memcpy(data + 20, &p->soundCarry, 8);
-	memcpy(data + STATE_HEADER, p->lastFrame, sizeof p->lastFrame);
+	size_t const frame = lastFrameSize(p->system, STATE_VERSION);
+	memcpy(data + STATE_HEADER, p->lastFrame, frame);
+	uint8_t* const machine = data + STATE_HEADER + frame;
 	if (isWonderSwan(p->system)) {
-		wsStateSave(data + STATE_SIZE);
+		wsStateSave(machine);
 	}
 	if (isNeoGeoPocket(p->system)) {
-		return ngpStateSave(data + STATE_SIZE);
+		return ngpStateSave(machine);
 	}
 	if (isPokemonMini(p->system)) {
-		pmStateSave(data + STATE_SIZE);
+		pmStateSave(machine);
 	}
 	if (isGameMaster(p->system)) {
-		gmStateSave(data + STATE_SIZE);
+		gmStateSave(machine);
 	}
 	if (isGamecom(p->system)) {
-		gcStateSave(data + STATE_SIZE);
+		gcStateSave(machine);
 	}
 	return true;
 }
 
 bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
-	if (size < pcktStateSize(p) || memcmp(data, "PCKT", 4) || get32(data + 4) != STATE_VERSION ||
-		(get32(data + 8) & ~(uint32_t) STATE_BOOT) != stateSystem(p)) {
+	size_t const own = pcktStateSizeOf(p, data, size);
+	if (!own || size < own || (get32(data + 8) & ~(uint32_t) STATE_BOOT) != stateSystem(p)) {
 		return false;
 	}
+	size_t const frame = lastFrameSize(p->system, get32(data + 4));
+	const uint8_t* const machine = data + STATE_HEADER + frame;
+	size_t const machineSize = size - STATE_HEADER - frame;
 	uint32_t const boot = (get32(data + 8) & STATE_BOOT) >> STATE_BOOT_SHIFT;
 	if (boot && (!isWonderSwan(p->system) || !wsHasBoot((enum WsBoot) boot))) {
 		return false;
 	}
 	if (isWonderSwan(p->system)) {
-		if (!wsStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
+		if (!wsStateLoad(machine, machineSize)) {
 			return false;
 		}
 		p->rotation = ws.m.ppu.rotation;
 	}
-	if (isNeoGeoPocket(p->system) && !ngpStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
+	if (isNeoGeoPocket(p->system) && !ngpStateLoad(machine, machineSize)) {
 		return false;
 	}
-	if (isPokemonMini(p->system) && !pmStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
+	if (isPokemonMini(p->system) && !pmStateLoad(machine, machineSize)) {
 		return false;
 	}
-	if (isGameMaster(p->system) && !gmStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
+	if (isGameMaster(p->system) && !gmStateLoad(machine, machineSize)) {
 		return false;
 	}
-	if (isGamecom(p->system) && !gcStateLoad(data + STATE_SIZE, size - STATE_SIZE)) {
+	if (isGamecom(p->system) && !gcStateLoad(machine, machineSize)) {
 		return false;
 	}
 	double carry;
@@ -676,6 +705,6 @@ bool pcktLoadState(struct Pckt* p, const uint8_t* data, size_t size) {
 	}
 	p->frame = get32(data + 12) | (uint64_t) get32(data + 16) << 32;
 	p->soundCarry = carry;
-	memcpy(p->lastFrame, data + STATE_HEADER, sizeof p->lastFrame);
+	memcpy(p->lastFrame, data + STATE_HEADER, frame);
 	return true;
 }
