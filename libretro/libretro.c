@@ -1054,8 +1054,10 @@ bool retro_serialize(void* data, size_t size) {
 }
 
 bool retro_unserialize(const void* data, size_t size) {
-	size_t const own = loaded ? pcktStateSize(&pckt) : 0;
-	if (!loaded || size < own + arqPairStateSize()) {
+	size_t const own = loaded ? pcktStateSizeOf(&pckt, data, size) : 0;
+	// With two consoles, the second's state in a version 7 one has its old size, which the pair refuses:
+	// the whole is refused before the first is taken
+	if (!own || size < own + arqPairStateSize() || (arqPairRunning() && own != pcktStateSize(&pckt))) {
 		return false;
 	}
 	return pcktLoadState(&pckt, data, own) && (!arqPairRunning() || arqPairLoad((const uint8_t*) data + own, size - own));
