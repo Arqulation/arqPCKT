@@ -58,6 +58,10 @@ Save states and run-ahead work on every system.
 - **Link**: Link Mode and Screen Layout (see Playing together).
 - **Media and Saves**: the Pokémon Mini's EEPROM, per game or shared.
 
+Cheats are codes of the form `AAAA:VV` (hex), as Beetle WonderSwan reads them, several joined by `+`:
+below `10000` the address is in the system's RAM, from `10000` in the cartridge's save. In a linked
+pair they are written on the first console only.
+
 ## Playing together
 
 The WonderSwans' and Neo Geo Pockets' link cable, and the Pokémon Mini's infrared, join two consoles for

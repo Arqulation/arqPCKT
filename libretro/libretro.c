@@ -733,6 +733,54 @@ static void showBoth(unsigned w, unsigned h) {
 	}
 }
 
+// Cheats: "AAAA:VV" in hex, several joined by any of "+,;._ ", as Beetle WonderSwan reads them. Below
+// 0x10000 the address is in the system's RAM, as RETRO_MEMORY_SYSTEM_RAM shows it, from 0x10000 in the
+// cartridge's save. Each is written before every frame; in a linked pair, on the first console only.
+#define CHEATS_MOST 256
+
+static char* cheatText[CHEATS_MOST];
+
+static void cheatsApply(void) {
+	static const char between[] = "+,;._ ";
+	size_t ramSize = 0, saveSize = 0;
+	uint8_t* const ram = pcktMemory(&pckt, PCKT_MEMORY_RAM, &ramSize);
+	uint8_t* const save = pcktMemory(&pckt, PCKT_MEMORY_SAVE, &saveSize);
+	for (unsigned i = 0; i < CHEATS_MOST; i++) {
+		const char* part = cheatText[i];
+		while (part && *(part += strspn(part, between))) {
+			size_t const length = strcspn(part, between);
+			size_t const digits = strspn(part, "0123456789abcdefABCDEF");
+			// An address of one to five digits, a colon and two more
+			if (digits >= 1 && digits <= 5 && length == digits + 3 && part[digits] == ':' &&
+				strspn(part + digits + 1, "0123456789abcdefABCDEF") == 2) {
+				unsigned long const address = strtoul(part, NULL, 16);
+				uint8_t const value = (uint8_t) strtoul(part + digits + 1, NULL, 16);
+				if (address < 0x10000 && ram && address < ramSize) {
+					ram[address] = value;
+				} else if (address >= 0x10000 && save && address - 0x10000 < saveSize) {
+					save[address - 0x10000] = value;
+				}
+			}
+			part += length;
+		}
+	}
+}
+
+void retro_cheat_reset(void) {
+	for (unsigned i = 0; i < CHEATS_MOST; i++) {
+		free(cheatText[i]);
+		cheatText[i] = NULL;
+	}
+}
+
+void retro_cheat_set(unsigned index, bool enabled, const char* code) {
+	if (index >= CHEATS_MOST) {
+		return;
+	}
+	free(cheatText[index]);
+	cheatText[index] = enabled && code ? strdup(code) : NULL;
+}
+
 void retro_run(void) {
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
@@ -768,6 +816,7 @@ void retro_run(void) {
 		}
 		arqPairFrameStart(second);
 	}
+	cheatsApply();
 	pcktRunFrame(&pckt);
 	arqCableFrameEnd();
 	arqPairFrameEnd();
@@ -1044,6 +1093,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	retro_cheat_reset();
 	if (loaded) {
 		showRumble(false);
 		saveFileWrite(true);
@@ -1080,15 +1130,6 @@ bool retro_unserialize(const void* data, size_t size) {
 		return false;
 	}
 	return pcktLoadState(&pckt, data, own) && (!arqPairRunning() || arqPairLoad((const uint8_t*) data + own, size - own));
-}
-
-void retro_cheat_reset(void) {
-}
-
-void retro_cheat_set(unsigned index, bool enabled, const char* code) {
-	(void) index;
-	(void) enabled;
-	(void) code;
 }
 
 // The save (the cartridge's SRAM or EEPROM), its clock, and the console's RAM
