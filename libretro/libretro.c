@@ -414,6 +414,24 @@ static void consoleWrite(void) {
 	free(data);
 }
 
+// A Neo Geo Pocket's RAM where the CPU sees it: the work RAM at 0x4000 and the sound CPU's at 0x7000,
+// which achievements read as one. RETRO_MEMORY_SYSTEM_RAM is the work RAM alone.
+static void memoryMap(void) {
+	static struct retro_memory_descriptor ranges[2];
+	size_t soundSize = 0, workSize = 0;
+	uint8_t* const sound = pcktSoundRam(&pckt, &soundSize);
+	if (!sound) {
+		return;
+	}
+	ranges[0] = (struct retro_memory_descriptor) { .flags = RETRO_MEMDESC_SYSTEM_RAM,
+		.ptr = pcktMemory(&pckt, PCKT_MEMORY_RAM, &workSize), .start = 0x4000 };
+	ranges[0].len = workSize;
+	ranges[1] = (struct retro_memory_descriptor) { .flags = RETRO_MEMDESC_SYSTEM_RAM, .ptr = sound,
+		.start = 0x7000, .len = soundSize };
+	struct retro_memory_map map = { ranges, 2 };
+	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
+}
+
 // A black-and-white Neo Geo Pocket game, played on a Color (Neo Geo Pocket Model)
 static bool ngpMonoGame;
 
@@ -998,6 +1016,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		eepromImport(game->path);
 	}
 	consoleOpen();
+	memoryMap();
 	readOptions();
 	showOptions();
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble)) {

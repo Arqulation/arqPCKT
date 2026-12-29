@@ -164,6 +164,9 @@ void pcktRunFrame(struct Pckt* p);
 void pcktSetTime(struct Pckt* p, int64_t now);
 // One of the memories above, or NULL (and size 0) where the game has none
 void* pcktMemory(struct Pckt* p, enum PcktMemory which, size_t* size);
+// A Neo Geo Pocket's sound CPU's RAM, which the main CPU sees at 0x7000, after the work RAM; NULL on
+// the other systems
+uint8_t* pcktSoundRam(struct Pckt* p, size_t* size);
 
 // A save the frontend keeps in a file of its own, of any length, rather than as a memory: a Neo Geo
 // Pocket's flash as it differs from the game, in NeoPop's flash file (RACE's .ngf, Mednafen's .flash).
