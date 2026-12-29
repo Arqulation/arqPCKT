@@ -60,7 +60,8 @@ Save states and run-ahead work on every system.
 
 Cheats are codes of the form `AAAA:VV` (hex), as Beetle WonderSwan reads them, several joined by `+`:
 below `10000` the address is in the system's RAM, from `10000` in the cartridge's save. In a linked
-pair they are written on the first console only.
+pair they are written on the first console only. A code that writes to the save changes it for good:
+turning the cheat off doesn't bring the old save back.
 
 ## Playing together
 
