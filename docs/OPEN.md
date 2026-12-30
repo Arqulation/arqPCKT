@@ -1,7 +1,7 @@
 # Open questions
 
 Where sources disagree, numbered. Each stays open until a manual, a datasheet or a hardware test
-settles it, or Jake decides it (under Decided, with why); none is settled quietly. Emulators are not
+settles it, or the maintainer decides it (under Decided, with why); none is settled quietly. Emulators are not
 evidence (Arqulators' docs/STRUCTURE.md).
 
 ## The V30MZ (Arqulators `cpu/v30`, ported from ares)
@@ -43,7 +43,7 @@ refilled after a branch to an even address, on a 16-bit bus of 1 clock.
 
 ### Decided
 
-Jake, 2026-12-10: where a test that passes on the chip, or NEC's manual, shows ares wrong, the core
+The maintainer, 2026-12-10: where a test that passes on the chip, or NEC's manual, shows ares wrong, the core
 follows them. Arqulators' `cpu/v30/v30.inc` marks each place "Not ares's". Each change was checked,
 instruction by instruction against the port as it was, over 8 million fuzzed instructions, to change
 nothing else.
@@ -161,7 +161,7 @@ The sources: the **WSdev wiki** (ws.nesdev.org: Boot_ROM, ROM_header, SoC, Displ
 
 ### Decided
 
-Jake, 2026-12-10: the hardware's behaviour, and the least input lag. A console has no frames for its
+The maintainer, 2026-12-10: the hardware's behaviour, and the least input lag. A console has no frames for its
 buttons: the game reads them when it reads the keypad port, so where ares reads them (at a frame's
 end, inside an instruction) isn't the hardware's either. The core reads them at the start of each
 run, the soonest it has them, and ends each run as vblank begins, where games read them (entry 30).
@@ -240,7 +240,7 @@ start to the next one's, the 4-byte queue full before it, on a 16-bit bus whose 
 state, as ares's Neo Geo Pocket bus has it with no waits; a branch's count takes in the first fetch
 where it lands.
 
-Jake confirmed it on 2026-12-16: the core takes the V30MZ's rule (Decided above):
+The maintainer confirmed it on 2026-12-16: the core takes the V30MZ's rule (Decided above):
 where Toshiba's manual is plain and ares differs, it follows Toshiba, each place marked "Not ares's"
 in `tlcs900.inc`. That settles 41-43, 45-48, 50 and 51. Where what Toshiba's text takes in is itself
 the question, it stays as ares until a hardware test: the queue's fetches in 39 and 40, the
@@ -380,7 +380,7 @@ ares models, as the closest to the console's custom chip), and Toshiba's CPU900H
     TLCS_PAUSE). The machine runs the same; only the RAM at a frame's end differs, in the frames where
     the finished instruction wrote. The check against ares has its build of the port take the next
     run's buttons at the frame's end, where ares's next run would have them.
-57. **The interrupt mask on taking an interrupt** (under the V30MZ's rule, which Jake confirmed on
+57. **The interrupt mask on taking an interrupt** (under the V30MZ's rule, which the maintainer confirmed on
     2026-12-16). The TMP95C061 data book (3.3): the mask is set one
     higher than the accepted interrupt's level (7 stays 7). The port does that. ares sets it from the
     interrupt pending once the entry's pushes are done, so when another comes in during them (the
@@ -393,7 +393,7 @@ ares models, as the closest to the console's custom chip), and Toshiba's CPU900H
     low byte at 0x44 and 0x46, and CAP4's high byte at 0x45 and 0x47, so neither capture can be read
     whole. Built with `NGP_ARES`, the port reads them as ares does.
 
-64. **Saves** (Jake, 2026-12-16: only what the game wrote, not the game). ares saves the whole flash, up
+64. **Saves** (the maintainer, 2026-12-16: only what the game wrote, not the game). ares saves the whole flash, up
     to 4 MiB with the game in it. The core keeps what differs from the game as loaded, in NeoPop's flash
     file, which RACE writes as `<game>.ngf` and Mednafen as `<game>.flash`: a header, then blocks of
     a bus address, a length and the bytes. It writes `<game>.ngf` in the frontend's save folder two
@@ -410,7 +410,7 @@ ares models, as the closest to the console's custom chip), and Toshiba's CPU900H
     other player the same save). A state fails to save rather than lose bytes if a game ever writes
     more than the room holds; none of the 146 did. Checked over all 146: each state put the flash
     back byte for byte, and each save file, read on a fresh load, gave the same flash.
-66. **The console's own memory** (Jake, 2026-12-16: kept, with an option to clear it). The CPU's 12 KiB
+66. **The console's own memory** (the maintainer, 2026-12-16: kept, with an option to clear it). The CPU's 12 KiB
     of RAM and the Z80's 4, which ares keeps in its system folder, and the clock, in
     `<saves>/arqPCKT/ngp.console` or `ngpc.console`, read at load and written at unload and reset.
     With them the BIOS starts as a console switched back on and skips its language and clock setup.
@@ -420,7 +420,7 @@ ares models, as the closest to the console's custom chip), and Toshiba's CPU900H
     whose battery ran out.
 67. **Files smaller than a cartridge** go on the smallest one that holds them, the rest erased, as
     ares's loader (not its machine) does: one chip of 4, 8 or 16 Mbit, or 16 and then 4, 8 or 16.
-    None of the 146 needs it. **Shorter dumps** (Jake, 2026-12-16: a table is fine where it puts right a
+    None of the 146 needs it. **Shorter dumps** (the maintainer, 2026-12-16: a table is fine where it puts right a
     wrong description of the hardware): four files in the set hold 4 Mbit of games whose cartridges are
     larger. The BIOS turns a game's block numbers into addresses from the chip's ID, read at start, so
     on a 4 Mbit chip their saves erase or write the game's own code, or go past the chip's end (an 8
@@ -433,7 +433,7 @@ ares models, as the closest to the console's custom chip), and Toshiba's CPU900H
 ### Where ares and other sources disagree
 
 The port keeps each of these as ares has it: no manufacturer's text settles them, so each waits for
-a hardware test or Jake.
+a hardware test or the maintainer.
 59. **PA3**: ares writes PA3 only when PA2 is a port (PA2's mode, not PA3's).
 60. **Timer 3's match in the 16-bit mode**: ares clears timer 3's counter there, but timer 0's
     (the lower one) in timers 0 and 1's. The TMP95C061 data book says timers 2 and 3 work as timers
