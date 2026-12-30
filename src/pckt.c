@@ -646,6 +646,18 @@ size_t pcktStateSizeOf(const struct Pckt* p, const uint8_t* data, size_t size) {
 	return STATE_HEADER + lastFrameSize(p->system, version) + machineStateSize(p);
 }
 
+bool pcktStateUpdate(const struct Pckt* p, const uint8_t* data, size_t size, uint8_t* to) {
+	size_t const own = pcktStateSizeOf(p, data, size);
+	if (!own || size < own) {
+		return false;
+	}
+	size_t const frame = lastFrameSize(p->system, STATE_VERSION);
+	memcpy(to, data, STATE_HEADER + frame);
+	put32(to + 4, STATE_VERSION);
+	memcpy(to + STATE_HEADER + frame, data + STATE_HEADER + lastFrameSize(p->system, get32(data + 4)), machineStateSize(p));
+	return true;
+}
+
 // The system, and whether it runs the open BIOS: a state made inside one BIOS can't go on in another. Above them,
 // the boot ROM a WonderSwan was still running (enum WsBoot), which it needs to go on
 enum { STATE_BOOT_SHIFT = 9, STATE_BOOT = 3 << STATE_BOOT_SHIFT };

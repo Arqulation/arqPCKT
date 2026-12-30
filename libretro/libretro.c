@@ -1205,11 +1205,36 @@ bool retro_serialize(void* data, size_t size) {
 	return pcktSave(&pckt, data) && (!arqPairRunning() || arqPairSave((uint8_t*) data + pcktStateSize(&pckt)));
 }
 
+// Two consoles' state from an earlier version, whose size is another: both brought up to this one's, since
+// the pair takes no other
+static bool unserializeEarlierPair(const uint8_t* data, size_t size, size_t own) {
+	size_t const now = pcktStateSize(&pckt), pair = arqPairStateSize(), cable = pair - 4 - now;
+	uint32_t second;
+	if (size < own + 4 + own + cable) {
+		return false;
+	}
+	memcpy(&second, data + own, 4);
+	uint8_t* const both = second == own ? malloc(now + pair) : NULL;
+	if (!both) {
+		return false;
+	}
+	uint32_t const nowSize = (uint32_t) now;
+	memcpy(both + now, &nowSize, 4);
+	bool const loads = pcktStateUpdate(&pckt, data, own, both) && pcktStateUpdate(&pckt, data + own + 4, own, both + now + 4);
+	if (loads) {
+		memcpy(both + now + 4 + now, data + own + 4 + own, cable);
+	}
+	bool const done = loads && pcktLoadState(&pckt, both, now) && arqPairLoad(both + now, pair);
+	free(both);
+	return done;
+}
+
 bool retro_unserialize(const void* data, size_t size) {
 	size_t const own = loaded ? pcktStateSizeOf(&pckt, data, size) : 0;
-	// With two consoles, the second's state in a version 7 one has its old size, which the pair refuses:
-	// the whole is refused before the first is taken
-	if (!own || size < own + arqPairStateSize() || (arqPairRunning() && own != pcktStateSize(&pckt))) {
+	if (own && arqPairRunning() && own != pcktStateSize(&pckt)) {
+		return unserializeEarlierPair(data, size, own);
+	}
+	if (!own || size < own + arqPairStateSize()) {
 		return false;
 	}
 	return pcktLoadState(&pckt, data, own) && (!arqPairRunning() || arqPairLoad((const uint8_t*) data + own, size - own));

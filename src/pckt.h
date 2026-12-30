@@ -209,6 +209,9 @@ size_t pcktStateSize(const struct Pckt* p);
 // The size of the state in data (an earlier version's isn't this one's), or 0 if this version loads no
 // such state
 size_t pcktStateSizeOf(const struct Pckt* p, const uint8_t* data, size_t size);
+// A state of an earlier version as pcktSave would write it, to (pcktStateSize bytes). False if this version
+// loads no such state
+bool pcktStateUpdate(const struct Pckt* p, const uint8_t* data, size_t size, uint8_t* to);
 // False when the machine can't be held in a state (a Neo Geo Pocket game that wrote more of its flash
 // than a state has room for)
 bool pcktSave(const struct Pckt* p, uint8_t* data);
