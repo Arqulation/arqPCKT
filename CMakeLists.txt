@@ -99,7 +99,12 @@ if(ANDROID)
 endif()
 target_link_libraries(arq_pckt_libretro arq_pckt arqulators-libretro arqulators-archive ZLIB::ZLIB m Threads::Threads)
 set_target_properties(arq_pckt_libretro PROPERTIES PREFIX "")
-target_link_options(arq_pckt_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
+if(APPLE)
+	# Apple's linker has no version script; it exports by name and refuses undefined names by itself
+	target_link_options(arq_pckt_libretro PRIVATE -Wl,-exported_symbol,_retro_*)
+else()
+	target_link_options(arq_pckt_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
+endif()
 
 # arq_pckt, the standalone app: Arqulators' (arqulators/app) with the core linked in, named by app.cmake
 option(ARQ_PCKT_APP "Build arq_pckt, the standalone SDL2 app" OFF)
