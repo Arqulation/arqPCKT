@@ -872,7 +872,7 @@ bool wsHasBoot(enum WsBoot boot) {
 // With the boot ROM or, without, as one leaves the console for the game
 static void power(bool boot) {
 	// What ares's power on leaves as it was: the general DMA's registers, the keypad's rows, the EEPROMs'
-	// contents and write enables, the cartridge's open bus and clock memory, the screen's rotation, the
+	// contents and write enables, the cartridge's open bus and clock memory, the
 	// buttons last polled, the sound filter and the LCD's unknown bits
 	memset(portMap, 0, sizeof portMap);
 	memset(ws.m.iram, 0, sizeof ws.m.iram);
@@ -927,6 +927,9 @@ static void power(bool boot) {
 	if (!boot) {
 		handOver();
 	}
+	// Not ares's (docs/OPEN.md): a game starts the way up its cartridge's footer says, until it sets an icon.
+	// arqPCKT's own opening is always drawn on its side
+	wsPpuStartUpright(ws.vertical && !(boot && ws.bootOpen));
 	ws.bootDone = false;
 }
 
@@ -1074,6 +1077,11 @@ bool wsStateLoad(const uint8_t* data, size_t size) {
 	struct WsPpu* const p = &ws.m.ppu;
 	p->field &= 1;
 	p->rotation = p->rotation ? 90 : 0;
+	// arqPCKT 1.2 and earlier started every game on its side: one whose footer says upright, and that has
+	// set no icon, is turned
+	if (ws.vertical && !p->orientation && !(p->icons & 4) && wsInBoot() != WS_BOOT_OPEN) {
+		wsPpuStartUpright(true);
+	}
 	for (int f = 0; f < 2; f++) {
 		if (p->sprite.oamCount[f] > 128) {
 			p->sprite.oamCount[f] = 128;

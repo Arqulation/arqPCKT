@@ -95,7 +95,8 @@ struct WsPpu {
 	uint8_t palette[16][4]; // the mono palettes' entries
 	uint8_t icons;          // LCD_ICON: sleeping, vertical, horizontal, auxiliary 0-2
 	struct WsTimer htimer, vtimer;
-	uint8_t hcounter, vcounter, vsync, vtotal, vcompare, field, orientation;
+	uint8_t hcounter, vcounter, vsync, vtotal, vcompare, field;
+	uint8_t orientation; // 0 as the game started, 1 upright, 2 on its side by its icon
 	uint8_t rotation; // ares's screen rotation (90 when upright), which the keypad follows
 	uint8_t started;  // the display's loop has begun since power on
 };
@@ -271,6 +272,8 @@ void wsLinesDone(void);
 void wsFrame(void);
 
 void wsPpuPower(void);
+// The way up the game starts, before it sets an LCD icon
+void wsPpuStartUpright(bool upright);
 void wsPpuRun(void);
 uint8_t wsPpuReadIO(uint8_t port);
 void wsPpuWriteIO(uint8_t port, uint8_t data);

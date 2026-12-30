@@ -242,6 +242,10 @@ Neither changes how the machine runs.
     line 144, every 256 lines, with no new picture once one has been shown since the frame began.
 33. **Interframe blending**, on by default in ares (a picture's setting there), isn't in the core.
 34. **The Volume button** is on Select. ares's own frontend leaves it off.
+108. **Which way up a game starts.** The picture turns with the LCD's orientation icons, as in ares. ares starts
+    every game on its side, and a game that never sets an icon stays so. The port starts it the way up the
+    footer says (byte 12, bit 0: the WSdev wiki's ROM_header has it as the starting orientation, which the
+    boot ROM's splash follows), and an icon then turns it. The console itself turns nothing: the player does.
 35. **Saved since**: the console's EEPROM (owner name and settings) is kept between runs (Console
     Memory), and a WonderWitch cartridge's flash in its save.
 

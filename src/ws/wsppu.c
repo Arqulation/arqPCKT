@@ -427,8 +427,13 @@ static void updateOrientation(void) {
 		P.orientation = 1;
 	}
 	if (P.icons & 4) {
-		P.orientation = 0;
+		P.orientation = 2;
 	}
+	P.rotation = P.orientation == 1 ? 90 : 0;
+}
+
+void wsPpuStartUpright(bool upright) {
+	P.orientation = upright && ws.model != WS_POCKET_CHALLENGE_V2;
 	P.rotation = P.orientation ? 90 : 0;
 }
 
