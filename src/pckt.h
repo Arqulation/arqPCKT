@@ -201,6 +201,9 @@ void pcktSetLink(const struct ArqCable* link);
 bool pcktHasLink(enum PcktSystem system);
 // The least time, in the system's link ticks, from a console sending to the other having it
 uint64_t pcktLinkLookahead(enum PcktSystem system);
+// The ticks of the intervals the two consoles keep in step by with Separate's Exact timing, or 0 for a
+// system where one leads and the other follows (Arqulators' docs/LINK.md)
+uint64_t pcktLinkInterval(enum PcktSystem system);
 
 size_t pcktStateSize(const struct Pckt* p);
 // The size of the state in data (an earlier version's isn't this one's), or 0 if this version loads no

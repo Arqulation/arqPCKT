@@ -5,6 +5,7 @@
  * Ported from ares (ISC); see LICENSES/ISC-ares.txt. */
 #include "ngp.h"
 #include "jit.h"
+#include "../link.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -104,11 +105,10 @@ void ngpStep(unsigned clocks) {
 
 // Running
 
-void ngpRunFrame(uint16_t buttons) {
-	if (!ngp.rom) {
-		return;
-	}
-	ngp.buttons = buttons;
+static void frameKeep(void);
+static bool frameBack(void);
+
+static void runFrame(void) {
 	ngp.runEnd = false;
 	ngp.soundFrames = 0;
 	if (ngpJitActive()) {
@@ -124,7 +124,33 @@ void ngpRunFrame(uint16_t buttons) {
 	reduce();
 }
 
+void ngpRunFrame(uint16_t buttons) {
+	if (!ngp.rom) {
+		return;
+	}
+	ngp.buttons = buttons;
+	if (!pcktLink || !pcktLink->again) {
+		runFrame();
+		return;
+	}
+	// Separate with Exact timing: the frame is run again until neither console sent anything the other
+	// hadn't run with (Arqulators' docs/LINK.md, "Exact at even intervals")
+	frameKeep();
+	runFrame();
+	while (pcktLink->again(pcktLink->context, M.sio.tick) && frameBack()) {
+		runFrame();
+	}
+}
+
 // Loading and power
+
+// What a frame that may be run again started from (frameKeep)
+static struct {
+	struct NgpMachine machine;
+	uint8_t flash[NGP_STATE_FLASH];
+	uint32_t flashChanges;
+	bool flashKept, flashFits; // flash is the cartridge's as it is now; it all fitted
+} frame;
 
 static bool chipSize(size_t size) {
 	return size == 4 * MIBIT || size == 8 * MIBIT || size == 16 * MIBIT;
@@ -192,6 +218,7 @@ bool ngpLoad(enum NgpModel model, const uint8_t* rom, size_t fileSize, const uin
 	memset(ngp.rom + fileSize, 0xff, romSize - fileSize);
 	memcpy(ngp.dump, ngp.rom, romSize);
 	ngp.flashChanges = 0;
+	frame.flashKept = false;
 	memcpy(ngp.bios, bios, 0x10000);
 	ngp.openBios = openBios;
 	ngp.romSize = romSize;
@@ -259,6 +286,7 @@ void ngpPower(void) {
 // The flash as it differs from the game as loaded
 
 void ngpFlashTouched(size_t offset, size_t length) {
+	frame.flashKept = false;
 	if (!length || offset >= ngp.romSize) {
 		return;
 	}
@@ -492,9 +520,7 @@ size_t ngpStateSize(void) {
 	return sizeof M + NGP_STATE_FLASH;
 }
 
-bool ngpStateSave(uint8_t* data) {
-	memcpy(data, &M, sizeof M);
-	uint8_t* const room = data + sizeof M;
+static bool flashRuns(uint8_t* room) {
 	memset(room, 0, NGP_STATE_FLASH);
 	struct StateWriting w = { room, 4, 0 };
 	if (!differences(16, SIZE_MAX, stateRun, &w)) {
@@ -504,11 +530,17 @@ bool ngpStateSave(uint8_t* data) {
 	return true;
 }
 
+bool ngpStateSave(uint8_t* data) {
+	memcpy(data, &M, sizeof M);
+	return flashRuns(data + sizeof M);
+}
+
 // The flash's runs checked, and then (putOn) put on the flash as loaded
 static bool stateFlash(const uint8_t* room, bool putOn) {
 	uint32_t const runs = (uint32_t) get(room, 4);
 	size_t at = 4;
 	if (putOn) {
+		frame.flashKept = false;
 		for (size_t page = 0; page < ngp.romSize / 256; page++) {
 			if (touched(page)) {
 				memcpy(ngp.rom + page * 256, ngp.dump + page * 256, 256);
@@ -539,6 +571,13 @@ static bool stateFlash(const uint8_t* room, bool putOn) {
 		at += erased ? 0 : length;
 	}
 	return true;
+}
+
+static void machineLoaded(void) {
+	ngp.runEnd = false;
+	ngp.yieldTo = NGP_CPU;
+	ngpSpinReset();
+	ngpUpdateNext();
 }
 
 // A crafted state brought into range wherever a field indexes an array or counts a shift; a saved one is
@@ -638,9 +677,34 @@ bool ngpStateLoad(const uint8_t* data, size_t size) {
 	for (unsigned t = 0; t < NGP_THREADS; t++) {
 		M.clock[t] = M.clock[t] - t > ahead ? t + ahead : M.clock[t];
 	}
-	ngp.runEnd = false;
-	ngp.yieldTo = NGP_CPU;
-	ngpSpinReset();
-	ngpUpdateNext();
+	machineLoaded();
+	return true;
+}
+
+// The machine as it was when the frame began, to run it again. The flash is copied only once the game has
+// changed it, and code compiled from the cartridge stays good unless this frame did.
+static void frameKeep(void) {
+	frame.machine = M;
+	frame.flashChanges = ngp.flashChanges;
+	if (!frame.flashKept) {
+		frame.flashFits = flashRuns(frame.flash);
+		frame.flashKept = true;
+	}
+}
+
+static bool frameBack(void) {
+	if (ngp.flashChanges != frame.flashChanges) {
+		if (!frame.flashFits) {
+			return false;
+		}
+		stateFlash(frame.flash, true);
+		ngp.flashRewrites++;
+		frame.flashChanges = ngp.flashChanges;
+		frame.flashKept = true;
+	}
+	M = frame.machine;
+	ngpCpuLoaded();
+	ngpApuLoaded();
+	machineLoaded();
 	return true;
 }

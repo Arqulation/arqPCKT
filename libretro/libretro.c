@@ -110,9 +110,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		{ "player2", "Player 2 Only" }, { NULL, NULL } }, "side" },
 	{ "arq_pckt_link_timing", "Separate Timing", NULL,
 		"With Link Mode Separate. Standard: each console runs at its own pace, and what one sends comes in "
-		"when the network brings it, a frame or more late. Exact: the console that sent last leads and the "
-		"other keeps just behind it, so what's sent comes in exactly when a real cable would bring it; the "
-		"network's delay slows both, so it wants a short ping. Both players should pick the same. Applies on "
+		"when the network brings it, a frame or more late. Exact: what's sent comes in exactly when a real "
+		"cable would bring it; the network's delay slows both consoles, so it wants a short ping, and a Neo "
+		"Geo Pocket needs about twice the speed. Both players should pick the same. Applies on "
 		"Restart.",
 		NULL, "link", { { "standard", "Standard" }, { "exact", "Exact" }, { NULL, NULL } }, "standard" },
 	{ "arq_pckt_eeprom", "Pokemon Mini EEPROM", "EEPROM",
@@ -1034,7 +1034,7 @@ static void linkStart(const struct retro_game_info* game) {
 	}
 	if (optionIs(environ_cb, "arq_pckt_link_mode", "separate")) {
 		linkSeparate(environ_cb, true, optionIs(environ_cb, "arq_pckt_link_timing", "exact"),
-			pcktLinkLookahead(pckt.system));
+			pcktLinkLookahead(pckt.system), pcktLinkInterval(pckt.system));
 		return;
 	}
 	const char* saves = NULL;
@@ -1168,7 +1168,7 @@ void retro_unload_game(void) {
 		sharedWrite(true);
 		consoleWrite();
 		togetherStop();
-		linkSeparate(environ_cb, false, false, 0);
+		linkSeparate(environ_cb, false, false, 0, 0);
 		pcktUnload(&pckt);
 		loaded = false;
 	}

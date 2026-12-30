@@ -306,6 +306,10 @@ uint64_t pcktLinkLookahead(enum PcktSystem system) {
 	return isWonderSwan(system) ? 10 : isNeoGeoPocket(system) ? 1024 : system == PCKT_POKEMON_MINI ? PM_IR_STATES : 0;
 }
 
+uint64_t pcktLinkInterval(enum PcktSystem system) {
+	return isNeoGeoPocket(system) ? 515 * 199 : 0; // a frame's clocks
+}
+
 void pcktSetTime(struct Pckt* p, int64_t now) {
 	p->now = now;
 }

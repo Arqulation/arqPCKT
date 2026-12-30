@@ -632,6 +632,14 @@ documents say nothing. Where MAME differs from the manual, the core follows the 
     consoles joined through a delaying socket at 60 fps: a Neo Geo Pocket game links with up to 4 ms each
     way and not at 8; a Pokémon Mini game's infrared doesn't link at all, its pulses being far shorter
     than a frame.
+    The Neo Geo Pocket's Exact isn't this any more: in a two-player match both consoles send at once, and
+    with one leading, the late bytes came in together and overran the receiver, or (spaced apart again)
+    came at moments the game gave up on, and the match froze as its board appeared. Both now run a frame,
+    swap what they sent, and run it again until each has run with just what the other sent (Arqulators'
+    docs/LINK.md, "Exact at even intervals"). The match plays through at 0, 1, 4 and 8 ms each way, the
+    same at 1, 4 and 8. Most frames take two runs; the most, 30, was as the match started. At 60 fps
+    asked, a PC ran it at 60 to 4 ms each way and 54 at 8; an RG353M running both consoles at 60 to 2 ms
+    and 57 at 4.
 101. **The Pokémon Mini's infrared** (pm.c): the LED (port bit 1 driven high) lights the other's receiver
     256 CPU states later (the consoles look every 128); the receiver reads 1 on bit 0 while lit and not
     disabled (bit 5 driven high), and interrupts (0x0F) as its output rises, including when it's turned on

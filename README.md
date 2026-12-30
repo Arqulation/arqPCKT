@@ -77,11 +77,12 @@ games two play (Link > Link Mode, then Restart):
   Separate Timing picks how:
   - Standard: each console runs at its own pace, and what one sends comes in a frame or more late.
     Games that wait patiently for each other work; games that time the cable tightly don't connect.
-  - Exact: the console that sent last leads and the other keeps just behind it, so what's sent comes in
-    exactly when a real cable would bring it. The network's delay slows both, so it wants a short ping:
-    a Neo Geo Pocket game that won't connect with Standard links with up to about 8 ms of ping on one
-    handheld tried, and gives up at 16; on another it linked only on the same network with no added
-    delay.
+  - Exact: what's sent comes in exactly when a real cable would bring it, which the games that time the
+    cable tightly need. The network's delay slows both consoles, so it wants a short ping. The Neo Geo
+    Pockets run each frame again until both have what the other sent in it, so they need about twice the
+    speed. A two-player match played right at up to 16 ms of ping: at full speed to 8 ms on a PC and to 4
+    on the slowest handheld tried (57 fps at 8), and at 54 fps at 16. On the others, the console that
+    sent last leads and the other keeps just behind it.
 
   Both players pick the same timing: netplay joins only players who did. A message says when the cable
   joins and when the other player leaves.

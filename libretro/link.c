@@ -20,9 +20,10 @@ RETRO_API void retro_arq_pckt_together(struct ArqCableShared* shared, unsigned s
 	pcktSetLink(arqCableTogether(shared, side));
 }
 
-void linkSeparate(retro_environment_t environment, bool on, bool exact, uint64_t lookahead) {
+void linkSeparate(retro_environment_t environment, bool on, bool exact, uint64_t lookahead, uint64_t interval) {
 	static bool separate;
-	const struct ArqCable* const cable = arqCableSeparate(environment, on, exact, lookahead, "arqPCKT link 4", "Link cable");
+	arqCableSeparateInterval(interval);
+	const struct ArqCable* const cable = arqCableSeparate(environment, on, exact, lookahead, "arqPCKT link 5", "Link cable");
 	if (on && !separate) {
 		arqCableTogether(NULL, 0);
 		pcktSetLink(cable);

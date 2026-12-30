@@ -765,10 +765,13 @@ static void sioStep(uint32_t clocks) {
 	if (now >= M.sio.checkAt) {
 		M.sio.checkAt = (now / SIO_PERIOD + 1) * SIO_PERIOD;
 		struct ArqCableEvent e;
-		while (pcktLink->receive(pcktLink->context, M.sio.checkAt, true, &e)) {
-			if (M.sio.queued < sizeof M.sio.queue / sizeof *M.sio.queue) {
-				M.sio.queue[M.sio.queued++] = e;
-			}
+		while (M.sio.queued < sizeof M.sio.queue / sizeof *M.sio.queue &&
+			pcktLink->receive(pcktLink->context, M.sio.checkAt, true, &e)) {
+			M.sio.queue[M.sio.queued++] = e;
+		}
+		if (M.sio.queued == sizeof M.sio.queue / sizeof *M.sio.queue) { // full: look for the rest as the last comes in
+			uint64_t const last = M.sio.queue[M.sio.queued - 1].arrive;
+			M.sio.checkAt = last <= now ? now + 1 : last < M.sio.checkAt ? last : M.sio.checkAt;
 		}
 		sioDue(now);
 	}
