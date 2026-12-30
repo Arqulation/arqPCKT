@@ -739,49 +739,113 @@ static void showBoth(unsigned w, unsigned h) {
 // Cheats: "AAAA:VV" in hex, several joined by any of "+,;._ ", as Beetle WonderSwan reads them. Below
 // 0x10000 the address is in the system's RAM, as RETRO_MEMORY_SYSTEM_RAM shows it, from 0x10000 in the
 // cartridge's save. Each is written before every frame; in a linked pair, on the first console only.
-#define CHEATS_MOST 256
+#define CHEATS_MOST 65536 // as many as the app's lists hold
 
-static char* cheatText[CHEATS_MOST];
+struct CheatWrite {
+	uint32_t address;
+	uint8_t value;
+};
+
+static char** cheatText;
+static unsigned cheatCount;
+// Every code's writes, in the cheats' order, read from their text once it changes
+static struct CheatWrite* cheatWrites;
+static size_t cheatWriteCount;
+static bool cheatsChanged;
+
+// The writes in a cheat's text, put in "to" unless it's NULL
+static size_t cheatRead(const char* part, struct CheatWrite* to) {
+	static const char between[] = "+,;._ ";
+	static const char hex[] = "0123456789abcdefABCDEF";
+	size_t count = 0;
+	while (part && *(part += strspn(part, between))) {
+		size_t const length = strcspn(part, between);
+		size_t const digits = strspn(part, hex);
+		// An address of one to five digits, a colon and two more
+		if (digits >= 1 && digits <= 5 && length == digits + 3 && part[digits] == ':' &&
+			strspn(part + digits + 1, hex) == 2) {
+			if (to) {
+				to[count] = (struct CheatWrite) { (uint32_t) strtoul(part, NULL, 16),
+					(uint8_t) strtoul(part + digits + 1, NULL, 16) };
+			}
+			count++;
+		}
+		part += length;
+	}
+	return count;
+}
+
+static void cheatsRead(void) {
+	size_t count = 0;
+	for (unsigned i = 0; i < cheatCount; i++) {
+		count += cheatRead(cheatText[i], NULL);
+	}
+	free(cheatWrites);
+	cheatWrites = count ? malloc(count * sizeof *cheatWrites) : NULL;
+	cheatWriteCount = 0;
+	for (unsigned i = 0; cheatWrites && i < cheatCount; i++) {
+		cheatWriteCount += cheatRead(cheatText[i], cheatWrites + cheatWriteCount);
+	}
+	cheatsChanged = false;
+}
 
 static void cheatsApply(void) {
-	static const char between[] = "+,;._ ";
+	if (cheatsChanged) {
+		cheatsRead();
+	}
+	if (!cheatWriteCount) {
+		return;
+	}
 	size_t ramSize = 0, saveSize = 0;
 	uint8_t* const ram = pcktMemory(&pckt, PCKT_MEMORY_RAM, &ramSize);
 	uint8_t* const save = pcktMemory(&pckt, PCKT_MEMORY_SAVE, &saveSize);
-	for (unsigned i = 0; i < CHEATS_MOST; i++) {
-		const char* part = cheatText[i];
-		while (part && *(part += strspn(part, between))) {
-			size_t const length = strcspn(part, between);
-			size_t const digits = strspn(part, "0123456789abcdefABCDEF");
-			// An address of one to five digits, a colon and two more
-			if (digits >= 1 && digits <= 5 && length == digits + 3 && part[digits] == ':' &&
-				strspn(part + digits + 1, "0123456789abcdefABCDEF") == 2) {
-				unsigned long const address = strtoul(part, NULL, 16);
-				uint8_t const value = (uint8_t) strtoul(part + digits + 1, NULL, 16);
-				if (address < 0x10000 && ram && address < ramSize) {
-					ram[address] = value;
-				} else if (address >= 0x10000 && save && address - 0x10000 < saveSize) {
-					save[address - 0x10000] = value;
-				}
-			}
-			part += length;
+	for (size_t i = 0; i < cheatWriteCount; i++) {
+		uint32_t const address = cheatWrites[i].address;
+		if (address < 0x10000 && ram && address < ramSize) {
+			ram[address] = cheatWrites[i].value;
+		} else if (address >= 0x10000 && save && address - 0x10000 < saveSize) {
+			save[address - 0x10000] = cheatWrites[i].value;
 		}
 	}
 }
 
 void retro_cheat_reset(void) {
-	for (unsigned i = 0; i < CHEATS_MOST; i++) {
+	for (unsigned i = 0; i < cheatCount; i++) {
 		free(cheatText[i]);
-		cheatText[i] = NULL;
 	}
+	free(cheatText);
+	free(cheatWrites);
+	cheatText = NULL;
+	cheatWrites = NULL;
+	cheatCount = 0;
+	cheatWriteCount = 0;
+	cheatsChanged = false;
 }
 
 void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 	if (index >= CHEATS_MOST) {
 		return;
 	}
+	bool const on = enabled && code;
+	if (index >= cheatCount) {
+		if (!on) {
+			return;
+		}
+		unsigned count = cheatCount ? cheatCount : 64;
+		while (count <= index) {
+			count *= 2;
+		}
+		char** const more = realloc(cheatText, count * sizeof *more);
+		if (!more) {
+			return;
+		}
+		memset(more + cheatCount, 0, (count - cheatCount) * sizeof *more);
+		cheatText = more;
+		cheatCount = count;
+	}
 	free(cheatText[index]);
-	cheatText[index] = enabled && code ? strdup(code) : NULL;
+	cheatText[index] = on ? strdup(code) : NULL;
+	cheatsChanged = true;
 }
 
 void retro_run(void) {
