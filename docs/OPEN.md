@@ -1,7 +1,7 @@
 # Open questions
 
 Where sources disagree, numbered. Each stays open until a manual, a datasheet or a hardware test
-settles it, or Jake decides it (under Decided, with why); none is settled quietly. Emulators are not
+settles it, or the maintainer decides it (under Decided, with why); none is settled quietly. Emulators are not
 evidence (Arqulators' docs/STRUCTURE.md).
 
 ## The V30MZ (Arqulators `cpu/v30`, ported from ares)
@@ -43,7 +43,7 @@ refilled after a branch to an even address, on a 16-bit bus of 1 clock.
 
 ### Decided
 
-Jake, 2026-12-10: where a test that passes on the chip, or NEC's manual, shows ares wrong, the core
+The maintainer, 2026-12-10: where a test that passes on the chip, or NEC's manual, shows ares wrong, the core
 follows them. Arqulators' `cpu/v30/v30.inc` marks each place "Not ares's". Each change was checked,
 instruction by instruction against the port as it was, over 8 million fuzzed instructions, to change
 nothing else.
@@ -161,7 +161,7 @@ The sources: the **WSdev wiki** (ws.nesdev.org: Boot_ROM, ROM_header, SoC, Displ
 
 ### Decided
 
-Jake, 2026-12-10: the hardware's behaviour, and the least input lag. A console has no frames for its
+The maintainer, 2026-12-10: the hardware's behaviour, and the least input lag. A console has no frames for its
 buttons: the game reads them when it reads the keypad port, so where ares reads them (at a frame's
 end, inside an instruction) isn't the hardware's either. The core reads them at the start of each
 run, the soonest it has them, and ends each run as vblank begins, where games read them (entry 30).

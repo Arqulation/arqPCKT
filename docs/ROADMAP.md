@@ -1,7 +1,7 @@
 # Roadmap
 
 Where arqPCKT stands and what is left, in order. docs/PLAN.md has the milestones and how the code is
-written; docs/OPEN.md has every place the code and a source disagree, for Jake to decide.
+written; docs/OPEN.md has every place the code and a source disagree, for the maintainer to decide.
 
 ## Where it stands (2026-12-11)
 
@@ -41,7 +41,7 @@ The TLCS-900/H:
    a display counter clamped wrongly and crafted clocks or line counts that hung a run (fixed,
    80b0453). Under ASan on x86, 421 spoilt states over the four games, clean.
 5. **docs/OPEN.md for the NGP.** Done: entries 52-63 on the `ngp` branch.
-6. **Jake's decisions** (2026-12-16). He confirmed the V30MZ's rule for the TLCS-900/H and the NGP:
+6. **The maintainer's decisions** (2026-12-16). He confirmed the V30MZ's rule for the TLCS-900/H and the NGP:
    where the manufacturer's text is plain and ares differs, the core follows the text, marked "Not
    ares's" and logged in OPEN.md; where it needs interpreting, it stays as ares until a hardware test.
    Builds with `TLCS_ARES` and `NGP_ARES` still do what ares does, for the check against it.
@@ -54,7 +54,7 @@ The TLCS-900/H:
      Each checked over the 146 games: states put the flash back byte for byte, a save file read on a
      fresh load gives the same flash.
    - The four dumps shorter than their cartridges (67): loaded at their cartridges' sizes from a table
-     by CRC-32 (Jake: fine where it fixes a wrong description of the hardware); each now saves into
+     by CRC-32 (the maintainer: fine where it fixes a wrong description of the hardware); each now saves into
      blank flash.
 7. **Merge.** First `tlcs900h` into Arqulators main. Then `ngp` into arqPCKT main, with the arqulators
    submodule moved to that merge.
