@@ -536,10 +536,11 @@ void retro_reset(void) {
 
 // The buttons, as ares's own frontend lays them out on a pad: the WonderSwan's X pad on the d-pad, its
 // Y pad on the shoulders (Y1 L, Y2 L2, Y3 R, Y4 R2), B and A on the bottom and right face buttons, Start;
-// and the sound button, which ares leaves off, on Select. The Pocket Challenge V2's arrows on the d-pad,
-// Circle, Clear and Pass on the bottom, right and left face buttons, View on Start, Escape on Select.
-// The Neo Geo Pocket's stick on the d-pad, A and B (left and right on the console) on the bottom and right
-// face buttons, as the WonderSwan's B and A, Option on Start, and Power on Select.
+// and the sound button, which ares leaves off, on Select; upright has its own (wonderSwanUprightButtons). The
+// Pocket Challenge V2's arrows on the d-pad, Circle, Clear and Pass on the bottom, right and left face buttons,
+// View on Start, Escape on Select. The Neo Geo Pocket's stick on the d-pad, A and B (left and right on the
+// console) on the bottom and right face buttons, as the WonderSwan's B and A, Option on Start, and Power on
+// Select.
 struct Button {
 	unsigned id;
 	uint16_t bit;
@@ -557,6 +558,27 @@ static const struct Button wonderSwanButtons[] = {
 	{ RETRO_DEVICE_ID_JOYPAD_R2, PCKT_WS_Y4, "Y4" },
 	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_WS_B, "B" },
 	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_WS_A, "A" },
+	{ RETRO_DEVICE_ID_JOYPAD_START, PCKT_WS_START, "Start" },
+	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_WS_VOLUME, "Sound" },
+};
+
+// A WonderSwan held upright has its Y pad under the left thumb and its X pad under the right. The machine turns
+// the pads (ws.c's keypadRead): the X bits then press the left thumb's four and the Y bits the right thumb's, as
+// the picture has them (Y1 top, Y2 right, Y3 bottom, Y4 left). So those are on the face buttons, and B and A,
+// which are then at the console's top, on L and R. The right and left ones stay on L2 and R2 too.
+static const struct Button wonderSwanUprightButtons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, PCKT_WS_X1, "Up" },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, PCKT_WS_X2, "Right" },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, PCKT_WS_X3, "Down" },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, PCKT_WS_X4, "Left" },
+	{ RETRO_DEVICE_ID_JOYPAD_X, PCKT_WS_Y1, "Top Button" },
+	{ RETRO_DEVICE_ID_JOYPAD_A, PCKT_WS_Y2, "Right Button" },
+	{ RETRO_DEVICE_ID_JOYPAD_B, PCKT_WS_Y3, "Bottom Button" },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, PCKT_WS_Y4, "Left Button" },
+	{ RETRO_DEVICE_ID_JOYPAD_L, PCKT_WS_B, "B" },
+	{ RETRO_DEVICE_ID_JOYPAD_R, PCKT_WS_A, "A" },
+	{ RETRO_DEVICE_ID_JOYPAD_L2, PCKT_WS_Y2, "Right Button" },
+	{ RETRO_DEVICE_ID_JOYPAD_R2, PCKT_WS_Y4, "Left Button" },
 	{ RETRO_DEVICE_ID_JOYPAD_START, PCKT_WS_START, "Start" },
 	{ RETRO_DEVICE_ID_JOYPAD_SELECT, PCKT_WS_VOLUME, "Sound" },
 };
@@ -651,14 +673,38 @@ static void setButtons(enum PcktSystem system) {
 	describeButtons(1);
 }
 
+// A WonderSwan's buttons as its picture is turned now. Asked before each frame, so a state just loaded has its own.
+static void turnButtons(void) {
+	const struct Button* const was = buttons;
+	if (buttons == wonderSwanButtons || buttons == wonderSwanUprightButtons) {
+		if (pckt.rotation == 90) {
+			buttons = wonderSwanUprightButtons;
+			buttonCount = sizeof wonderSwanUprightButtons / sizeof *wonderSwanUprightButtons;
+		} else {
+			buttons = wonderSwanButtons;
+			buttonCount = sizeof wonderSwanButtons / sizeof *wonderSwanButtons;
+		}
+	}
+	if (buttons != was) {
+		describeButtons(playersNamed);
+	}
+}
+
 // The buttons a player holds, a bit each at its RETRO_DEVICE_ID_JOYPAD_* number, the left stick's directions
 // with the d-pad's (no console here has a stick of its own to read). A WonderSwan turned upright turns its
 // pads after this, so the stick turns with them.
 static unsigned padHeld(unsigned port) {
 	unsigned held = stickDpad ? stickDpadHeld(input_state_cb, port) : 0;
-	for (size_t i = 0; i < buttonCount; i++) {
-		if (input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, buttons[i].id)) {
-			held |= 1u << buttons[i].id;
+	const struct Button* asked = buttons;
+	size_t count = buttonCount;
+	if (asked == wonderSwanButtons) {
+		// (Together's player 2 may be upright while player 1 isn't: these have every button of both ways)
+		asked = wonderSwanUprightButtons;
+		count = sizeof wonderSwanUprightButtons / sizeof *wonderSwanUprightButtons;
+	}
+	for (size_t i = 0; i < count; i++) {
+		if (input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, asked[i].id)) {
+			held |= 1u << asked[i].id;
 		}
 	}
 	return held;
@@ -686,6 +732,7 @@ static void describeButtons(unsigned players) {
 }
 
 static void showRotation(void) {
+	turnButtons();
 	unsigned const rotation = pckt.rotation == 90 ? 1 : 0;
 	if (rotation != rotationShown) {
 		environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, (void*) &rotation);
@@ -868,6 +915,7 @@ void retro_run(void) {
 	}
 	input_poll_cb();
 	uint16_t held = 0;
+	turnButtons();
 	unsigned const pad = padHeld(0);
 	for (size_t i = 0; i < buttonCount; i++) {
 		if (pad >> buttons[i].id & 1) {
@@ -891,8 +939,8 @@ void retro_run(void) {
 	if (arqPairRunning()) {
 		int16_t second[16] = { 0 }; // the system's buttons, as player 2 holds them
 		unsigned const secondPad = padHeld(1);
-		for (size_t i = 0; i < buttonCount; i++) {
-			second[buttons[i].id] = secondPad >> buttons[i].id & 1;
+		for (size_t i = 0; i < 16; i++) {
+			second[i] = secondPad >> i & 1;
 		}
 		arqPairFrameStart(second);
 	}

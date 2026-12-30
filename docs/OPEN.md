@@ -246,6 +246,7 @@ Neither changes how the machine runs.
     every game on its side, and a game that never sets an icon stays so. The port starts it the way up the
     footer says (byte 12, bit 0: the WSdev wiki's ROM_header has it as the starting orientation, which the
     boot ROM's splash follows), and an icon then turns it. The console itself turns nothing: the player does.
+    ares keeps one button layout for both ways; upright, the port puts the right thumb's four on the face buttons (README).
 35. **Saved since**: the console's EEPROM (owner name and settings) is kept between runs (Console
     Memory), and a WonderWitch cartridge's flash in its save.
 

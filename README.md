@@ -140,7 +140,15 @@ the console has: the clock set in one game holds in all, and, as on the console,
 a few games' saves.
 
 A game played upright turns the picture a quarter left, and the console reads the pads turned with it,
-so the D-pad still steers.
+so the D-pad still steers. Upright, the console's Y buttons are under the left thumb and its X buttons under the
+right, so the X buttons go on the face buttons, each where it is in the picture:
+
+| WonderSwan, upright | RetroPad |
+| --- | --- |
+| Y buttons (the left thumb's) | D-pad |
+| X buttons (the right thumb's), as top, right, bottom, left | X, A, B, Y (right and left on L2 and R2 too) |
+| B, A | L, R |
+| Start, Sound | Start, Select |
 
 ## Building
 
