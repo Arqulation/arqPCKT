@@ -20,6 +20,10 @@
 // Exact: the follower keeps just behind the leader, so what one sends comes in at the tick it should
 void linkSeparate(retro_environment_t environment, bool on, bool exact, uint64_t lookahead, uint64_t interval);
 
+// Each frame of a Neo Geo Pocket in Separate's Standard: a message as another player joins, as some of its
+// games need quicker answers than Standard's
+void linkSuggestExact(retro_environment_t environment);
+
 bool togetherStart(retro_environment_t environment, const struct retro_game_info* game, const char* saveDir,
 	uint64_t lookahead, char* error, size_t errorSize);
 void togetherStop(void);

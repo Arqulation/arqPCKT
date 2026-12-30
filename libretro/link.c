@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../src/link.h"
+#include "linksession.h"
 #include "pair.h"
 #include "pckt.h"
 
@@ -31,6 +32,16 @@ void linkSeparate(retro_environment_t environment, bool on, bool exact, uint64_t
 		pcktSetLink(NULL);
 	}
 	separate = on;
+}
+
+void linkSuggestExact(retro_environment_t environment) {
+	static bool joined;
+	bool const now = arqLinkSessionOnCable();
+	if (now && !joined) {
+		struct retro_message message = { "arqPCKT: if the game doesn't connect, both players can set Separate Timing to Exact and restart", 480 };
+		environment(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
+	joined = now;
 }
 
 #if defined(ARQ_PCKT_PAIR)

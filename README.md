@@ -84,8 +84,10 @@ games two play (Link > Link Mode, then Restart):
     on the slowest handheld tried (57 fps at 8), and at 54 fps at 16. On the others, the console that
     sent last leads and the other keeps just behind it.
 
-  Both players pick the same timing: netplay joins only players who did. A message says when the cable
-  joins and when the other player leaves.
+  Both players pick the same timing and have the same version; a message says when the link doesn't work
+  because they differ. Some Neo Geo Pocket games need quicker answers than Standard brings and never
+  connect in it, so a message suggests Exact when two of those consoles join in Standard. Messages also
+  say when the cable joins and when the other player leaves.
 
 The Pokémon Mini's infrared flashes far faster than a frame, so its games link only Together. The
 Pocket Challenge V2 has no link port, and the Game Master and the Game.com have no link yet.

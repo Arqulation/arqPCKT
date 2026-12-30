@@ -28,6 +28,7 @@ static retro_input_poll_t input_poll_cb;
 static retro_input_state_t input_state_cb;
 
 static struct Pckt pckt;
+static bool suggestExact; // Separate in Standard with a console some of whose games need Exact
 static bool loaded;
 
 #define EXTENSIONS "ws|wsc|pc2|ngp|ngc|npc|min|bin|tgc"
@@ -849,6 +850,9 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 }
 
 void retro_run(void) {
+	if (suggestExact) {
+		linkSuggestExact(environ_cb);
+	}
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		readOptions();
@@ -1029,12 +1033,14 @@ static uint8_t* findBios(const struct PcktBios* b, size_t* size) {
 
 // Link Mode: the second console beside this one, or the cable through netplay
 static void linkStart(const struct retro_game_info* game) {
+	suggestExact = false;
 	if (!pcktHasLink(pckt.system)) {
 		return;
 	}
 	if (optionIs(environ_cb, "arq_pckt_link_mode", "separate")) {
-		linkSeparate(environ_cb, true, optionIs(environ_cb, "arq_pckt_link_timing", "exact"),
-			pcktLinkLookahead(pckt.system), pcktLinkInterval(pckt.system));
+		bool const exact = optionIs(environ_cb, "arq_pckt_link_timing", "exact");
+		linkSeparate(environ_cb, true, exact, pcktLinkLookahead(pckt.system), pcktLinkInterval(pckt.system));
+		suggestExact = !exact && pcktLinkInterval(pckt.system);
 		return;
 	}
 	const char* saves = NULL;
