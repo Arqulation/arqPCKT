@@ -191,12 +191,21 @@ void retro_get_system_info(struct retro_system_info* info) {
 	info->block_extract = false;
 }
 
+// The picture turned a quarter left when a WonderSwan game is played upright, as ares turns its screen
+static unsigned rotationShown;
+
+// The shape is the one seen, after the turn: RetroArch only swaps it when it doesn't turn the picture itself
+static struct retro_game_geometry geometry(unsigned w, unsigned h) {
+	float const shape = rotationShown & 1 ? (float) h / (float) w : (float) w / (float) h;
+	return (struct retro_game_geometry) { w, h, 2 * PCKT_MAX_WIDTH, 2 * PCKT_MAX_HEIGHT, shape };
+}
+
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
 	const struct PcktSystemInfo* const s = pcktSystemInfo(loaded ? pckt.system : PCKT_WONDERSWAN);
 	unsigned W, H;
 	screensSize(s->width, s->height, &W, &H);
-	info->geometry = (struct retro_game_geometry) { W, H, 2 * PCKT_MAX_WIDTH, 2 * PCKT_MAX_HEIGHT, (float) W / (float) H };
+	info->geometry = geometry(W, H);
 	info->timing.fps = s->fps;
 	info->timing.sample_rate = s->soundRate;
 }
@@ -676,14 +685,14 @@ static void describeButtons(unsigned players) {
 	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, descriptors);
 }
 
-// The picture turned a quarter left when a WonderSwan game is played upright, as ares turns its screen
-static unsigned rotationShown;
-
 static void showRotation(void) {
 	unsigned const rotation = pckt.rotation == 90 ? 1 : 0;
 	if (rotation != rotationShown) {
 		environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, (void*) &rotation);
 		rotationShown = rotation;
+		struct retro_system_av_info av;
+		retro_get_system_av_info(&av);
+		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &av.geometry);
 	}
 }
 
@@ -717,8 +726,8 @@ static void showBoth(unsigned w, unsigned h) {
 		}
 	}
 	if (W != toldW || H != toldH) {
-		struct retro_game_geometry g = { W, H, 2 * PCKT_MAX_WIDTH, 2 * PCKT_MAX_HEIGHT, (float) W / (float) H };
-		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
+		struct retro_game_geometry const g = geometry(W, H);
+		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, (void*) &g);
 		toldW = W;
 		toldH = H;
 	}
