@@ -76,6 +76,12 @@ endif()
 add_executable(openbiostest tests/openbiostest.c)
 target_link_libraries(openbiostest arq_pckt arqulators-tlcs900 arqulators-z80)
 
+# Random programs on the interpreter, the blocks and the recompiler, compared
+if(UNIX)
+	add_executable(ngpfuzz tests/ngpfuzz.c)
+	target_link_libraries(ngpfuzz arq_pckt arqulators-tlcs900 arqulators-z80)
+endif()
+
 # The openings, resets and states made during them and during play
 add_executable(boottest tests/boottest.c)
 target_link_libraries(boottest arq_pckt ZLIB::ZLIB m)
