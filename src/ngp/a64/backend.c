@@ -26,12 +26,13 @@ enum {
 #define OFF(field) ((unsigned) offsetof(struct Tlcs900, field))
 #define SHARED(field) ((unsigned) offsetof(struct JitShared, field))
 
-void ngpBackendFlushCode(void* start, void* end) {
+static void ngpBackendFlushCode(void* start, void* end) {
 	__builtin___clear_cache((char*) start, (char*) end);
 }
 
-void ngpBackendPatch(uint8_t* site, const void* target) {
+static void ngpBackendPatch(uint8_t* site, const void* target) {
 	patchBranch(site, target);
+	ngpBackendFlushCode(site, site + 4);
 }
 
 // The way in: the host's registers kept, the block's entered with the clocks it may count.
@@ -69,7 +70,7 @@ static void emitExitLink(struct Jit* jit, struct Emitter* e) {
 	aB(e, jit->exitRoutine);
 }
 
-bool ngpBackendInit(struct Jit* jit) {
+static bool ngpBackendInit(struct Jit* jit) {
 	struct Emitter e = { .start = jit->codeNext, .p = jit->codeNext, .end = jit->codeEnd };
 	jit->enter = (int (*)(void*)) (void*) e.p;
 	emitEnter(jit, &e);
@@ -993,7 +994,7 @@ static void emitInst(struct Compiler* c, const struct Step* step, bool last, boo
 	}
 }
 
-bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* steps, int count, bool endStep) {
+static bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* steps, int count, bool endStep) {
 	struct Compiler* c = calloc(1, sizeof(*c));
 	if (!c) {
 		return false;
@@ -1100,5 +1101,7 @@ bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* 
 	free(c);
 	return true;
 }
+
+const struct NgpBackend ngpBackend = { .init = ngpBackendInit, .compile = ngpBackendCompile, .patch = ngpBackendPatch };
 
 #endif

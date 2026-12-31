@@ -215,6 +215,9 @@ struct JitShared {
 };
 
 struct Jit {
+	const struct NgpBackend* backend;
+	// Whether the code memory was mapped (for machine code), not allocated
+	bool mapped;
 	uint8_t* codeStart;
 	uint8_t* codeNext;
 	uint8_t* codeEnd;
@@ -242,10 +245,13 @@ struct Jit {
 	uint64_t flashFlushes, busFlushes[NGP_BUSES], interpretedElsewhere;
 };
 
-// The backend's (a64/backend.c)
-bool ngpBackendInit(struct Jit* jit);
-bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* steps, int count, bool link);
-void ngpBackendPatch(uint8_t* site, const void* target);
-void ngpBackendFlushCode(void* start, void* end);
+// A backend: a64/backend.c's makes machine code, blocks.c's operations for its own C function
+struct NgpBackend {
+	bool (*init)(struct Jit* jit);
+	bool (*compile)(struct Jit* jit, struct Block* block, const struct Step* steps, int count, bool endStep);
+	// A link's site made to go to a block
+	void (*patch)(uint8_t* site, const void* target);
+};
+extern const struct NgpBackend ngpBackend, ngpBlocks;
 
 #endif

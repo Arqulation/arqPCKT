@@ -5,7 +5,7 @@
 #include "jit.h"
 
 // The recompiler's entry points on a host it has no backend for: the interpreter runs.
-#if !NGP_JIT_BACKEND
+#if !NGP_JIT_BACKEND && !NGP_BLOCKS
 
 void ngpJitWanted(bool on) {
 	(void) on;

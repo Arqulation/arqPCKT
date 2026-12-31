@@ -26,6 +26,7 @@ set(CORE_SOURCES
 	src/ngp/jit.c
 	src/ngp/jitprobe.c
 	src/ngp/nojit.c
+	src/ngp/blocks.c
 	src/ngp/a64/backend.c
 	src/openbios-ngp.c
 	src/openbios-pokemini.c
@@ -61,6 +62,10 @@ add_library(arq_pckt STATIC ${CORE_SOURCES})
 target_include_directories(arq_pckt PUBLIC src)
 target_link_libraries(arq_pckt PUBLIC m arqulators-common PRIVATE arqulators-v30 arqulators-tlcs900 arqulators-z80 arqulators-emit)
 target_compile_options(arq_pckt PRIVATE -O3 -falign-functions=64)
+# The block interpreter's one function: each operation's jump to the next stays its own
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+	set_source_files_properties(src/ngp/blocks.c PROPERTIES COMPILE_OPTIONS "-fno-gcse;-fno-crossjumping")
+endif()
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)
 if(ipo)

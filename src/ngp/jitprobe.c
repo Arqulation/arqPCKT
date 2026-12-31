@@ -4,7 +4,7 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "jit-internal.h"
 
-#if NGP_JIT_BACKEND
+#if NGP_JIT_BACKEND || NGP_BLOCKS
 
 // The recompiler's probe: the CPU's own instructions (tlcs900.inc again) on a copy of its registers, with a
 // bus that only fetches code and counts clocks. Compiling a block runs each instruction here from the

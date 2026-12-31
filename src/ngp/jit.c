@@ -4,25 +4,27 @@
  * Licensed under the GNU General Public License, version 2 or (at your option) any later version: see LICENSE. */
 #include "jit-internal.h"
 
-#if NGP_JIT_BACKEND
+#if NGP_JIT_BACKEND || NGP_BLOCKS
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if NGP_JIT_BACKEND
 #include <sys/mman.h>
+#endif
 
 #define M (ngp.m)
 
 // The recompiler's run loop, blocks and links, laid out as arqGB's jit.c (and arqGBA's). Environment
-// variables, as arqGB's ARQ_GB_*: ARQ_PCKT_JIT (1: compiled code runs the CPU, 0: the interpreter, whatever
-// ngpJitWanted says), ARQ_PCKT_JIT_STATS
+// variables, as arqGB's ARQ_GB_*: ARQ_PCKT_JIT (1: compiled code runs the CPU, 0: the interpreter, 2: blocks
+// of prepared operations (blocks.c), whatever ngpJitWanted says), ARQ_PCKT_JIT_STATS
 // (counts at the end), ARQ_PCKT_JIT_CHECK (each block run unlinked, then again on the interpreter from
 // the same state, and the two compared).
 
 static struct Jit* jitState;
 
 static struct {
-	bool on, set, stats, check;
+	bool on, set, blocks, stats, check;
 	bool read;
 } debug;
 
@@ -40,6 +42,7 @@ static void readDebugSettings(void) {
 	const char* on = getenv("ARQ_PCKT_JIT");
 	debug.set = on && *on;
 	debug.on = debug.set && *on != '0';
+	debug.blocks = debug.set && *on == '2';
 	debug.stats = getenv("ARQ_PCKT_JIT_STATS") != NULL;
 	debug.check = getenv("ARQ_PCKT_JIT_CHECK") != NULL;
 }
@@ -350,7 +353,7 @@ static struct Block* compileBlock(struct Jit* jit, uint64_t key) {
 			}
 		}
 		block->worst = worst;
-		if (!ngpBackendCompile(jit, block, steps, count, endStep)) {
+		if (!jit->backend->compile(jit, block, steps, count, endStep)) {
 			free(block);
 			return NULL;
 		}
@@ -382,15 +385,14 @@ static struct Block* getBlock(struct Jit* jit, uint64_t key) {
 	return block;
 }
 
-static void linkExit(struct Link* link, struct Block* target) {
+static void linkExit(struct Jit* jit, struct Link* link, struct Block* target) {
 	if (link->to || !target->entry) {
 		return;
 	}
 	link->to = target;
 	link->nextIncoming = target->incoming;
 	target->incoming = link;
-	ngpBackendPatch(link->site, target->entry);
-	ngpBackendFlushCode(link->site, link->site + 4);
+	jit->backend->patch(link->site, target->entry);
 }
 
 // The check: a block's run against the interpreter's from the same state.
@@ -675,7 +677,7 @@ void ngpJitRunLoop(void) {
 			uint64_t const target = link->targetKey;
 			struct Block* block = getBlock(jit, target);
 			if (block && block->valid && link->from->valid) {
-				linkExit(link, block);
+				linkExit(jit, link, block);
 			}
 			break;
 		}
@@ -760,6 +762,40 @@ static void statsAtExit(void) {
 	}
 }
 
+static void freeCode(struct Jit* jit) {
+#if NGP_JIT_BACKEND
+	if (jit->mapped) {
+		munmap(jit->codeStart, CODE_SIZE + COLD_SIZE);
+		return;
+	}
+#endif
+	free(jit->codeStart);
+}
+
+// The code memory and the backend that fills it: the host's machine code where there is a backend for it
+// and it may be run, else blocks of prepared operations
+static bool chooseBackend(struct Jit* jit) {
+	size_t const total = CODE_SIZE + COLD_SIZE;
+#if NGP_JIT_BACKEND
+	if (!debug.blocks) {
+		void* code = mmap(NULL, total, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (code != MAP_FAILED) {
+			jit->codeStart = code;
+			jit->mapped = true;
+			jit->backend = &ngpBackend;
+			return true;
+		}
+	}
+#endif
+#if NGP_BLOCKS
+	jit->codeStart = malloc(total);
+	jit->backend = &ngpBlocks;
+	return jit->codeStart != NULL;
+#else
+	return false;
+#endif
+}
+
 bool ngpJitInit(void) {
 	readDebugSettings();
 	if (!(debug.set ? debug.on : wanted)) {
@@ -774,21 +810,18 @@ bool ngpJitInit(void) {
 	if (!jit) {
 		return false;
 	}
-	size_t const total = CODE_SIZE + COLD_SIZE;
-	void* code = mmap(NULL, total, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (code == MAP_FAILED) {
+	if (!chooseBackend(jit)) {
 		free(jit);
 		return false;
 	}
-	jit->codeStart = code;
-	jit->codeNext = code;
-	jit->codeEnd = (uint8_t*) code + CODE_SIZE;
+	jit->codeNext = jit->codeStart;
+	jit->codeEnd = jit->codeStart + CODE_SIZE;
 	jit->coldNext = jit->codeEnd;
 	jit->coldEnd = jit->codeEnd + COLD_SIZE;
 	jit->lookup = malloc(LOOKUP_SIZE * sizeof(*jit->lookup));
 	jit->seenCount = calloc(LOOKUP_SIZE, 1);
-	if (!jit->lookup || !jit->seenCount || !ngpBackendInit(jit)) {
-		munmap(code, total);
+	if (!jit->lookup || !jit->seenCount || !jit->backend->init(jit)) {
+		freeCode(jit);
 		free(jit->lookup);
 		free(jit->seenCount);
 		free(jit);
@@ -811,7 +844,7 @@ void ngpJitDeinit(void) {
 		return;
 	}
 	freeAll(jit);
-	munmap(jit->codeStart, CODE_SIZE + COLD_SIZE);
+	freeCode(jit);
 	free(jit->lookup);
 	free(jit->seenCount);
 	free(jit);

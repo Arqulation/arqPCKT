@@ -9,15 +9,22 @@
 
 // The recompiler: the TLCS-900/H's code compiled to the host's, laid out as arqGBA's recompiler and
 // arqGB's (Arqulators gb/jit*) are. NGP_JIT_BACKEND says whether this host has a backend; without one
-// nojit.c stands in and the interpreter runs.
+// blocks.c runs the same blocks as prepared operations (NGP_BLOCKS), and where the compiler can't build
+// that, nojit.c stands in and the interpreter runs.
 #if defined(__aarch64__) && defined(__linux__)
 #define NGP_JIT_BACKEND 1
 #else
 #define NGP_JIT_BACKEND 0
 #endif
+#if defined(__GNUC__)
+#define NGP_BLOCKS 1
+#else
+#define NGP_BLOCKS 0
+#endif
 
 // Whether the recompiler runs the CPU from the next ngpJitInit (the frontend's CPU Emulation; on unless
-// told otherwise). ARQ_PCKT_JIT, when set, decides instead.
+// told otherwise). ARQ_PCKT_JIT, when set, decides instead (0: the interpreter, 1: the recompiler, 2: the
+// blocks of prepared operations).
 void ngpJitWanted(bool on);
 // Sets the recompiler up (false where there is none, or it couldn't be), and puts it away
 bool ngpJitInit(void);
