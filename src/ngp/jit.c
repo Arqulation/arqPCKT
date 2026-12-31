@@ -77,19 +77,25 @@ static void registerBlock(struct Jit* jit, struct Block* block) {
 }
 
 static void freeAll(struct Jit* jit) {
+	// Each block's places in the tables: a game that writes its flash or moves a bus often empties them
+	// with few blocks in, where clearing them whole would take longer than all else
 	for (struct Block* b = jit->all; b;) {
 		struct Block* next = b->allNext;
+		jit->hash[hashBlock(b->key)] = NULL;
+		jit->lookup[lookupHash(b->key)] = (struct LookupEntry) { .key = ~0ull };
 		free(b->out);
 		free(b);
 		b = next;
 	}
 	jit->all = NULL;
-	memset(jit->hash, 0, sizeof(jit->hash));
-	for (uint32_t i = 0; i < LOOKUP_SIZE; ++i) {
-		jit->lookup[i].key = ~0ull;
-		jit->lookup[i].entry = NULL;
+	if (jit->seenKeys <= MAX_SEEN_KEYS) {
+		for (unsigned i = 0; i < jit->seenKeys; ++i) {
+			jit->seenCount[jit->seen[i]] = 0;
+		}
+	} else {
+		memset(jit->seenCount, 0, LOOKUP_SIZE);
 	}
-	memset(jit->seenCount, 0, LOOKUP_SIZE);
+	jit->seenKeys = 0;
 	jit->codeNext = jit->bodyStart;
 	jit->coldNext = jit->coldStart;
 	jit->blocks = 0;
@@ -375,6 +381,10 @@ static struct Block* getBlock(struct Jit* jit, uint64_t key) {
 	}
 	uint8_t* seen = &jit->seenCount[lookupHash(key)];
 	if (*seen < COMPILE_AFTER) {
+		if (jit->seenKeys < MAX_SEEN_KEYS) {
+			jit->seen[jit->seenKeys] = (uint16_t) lookupHash(key);
+		}
+		jit->seenKeys += jit->seenKeys <= MAX_SEEN_KEYS;
 		++*seen;
 		return NULL;
 	}
@@ -826,6 +836,9 @@ bool ngpJitInit(void) {
 		free(jit->seenCount);
 		free(jit);
 		return false;
+	}
+	for (uint32_t i = 0; i < LOOKUP_SIZE; ++i) {
+		jit->lookup[i] = (struct LookupEntry) { .key = ~0ull };
 	}
 	jit->bodyStart = jit->codeNext;
 	jit->coldStart = jit->coldNext;

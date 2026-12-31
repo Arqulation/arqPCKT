@@ -32,6 +32,8 @@ enum {
 	BLOCK_HASH_SIZE = 1 << 16,
 	// Times the run loop meets a key before compiling a block there
 	COMPILE_AFTER = 1,
+	// Keys met since the last flush that are kept to be cleared one by one
+	MAX_SEEN_KEYS = 4096,
 };
 
 enum ExitReason {
@@ -230,6 +232,8 @@ struct Jit {
 	uint8_t* coldStart;
 	struct LookupEntry* lookup;
 	uint8_t* seenCount;
+	uint16_t seen[MAX_SEEN_KEYS];
+	unsigned seenKeys;
 	struct Block* hash[BLOCK_HASH_SIZE];
 	struct Block* all;
 	struct JitShared shared;
