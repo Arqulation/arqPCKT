@@ -11,6 +11,7 @@
 #include <string.h>
 #if NGP_JIT_BACKEND
 #include <sys/mman.h>
+#include "codemem.h"
 #endif
 
 #define M (ngp.m)
@@ -788,7 +789,7 @@ static bool chooseBackend(struct Jit* jit) {
 	size_t const total = CODE_SIZE + COLD_SIZE;
 #if NGP_JIT_BACKEND
 	if (!debug.blocks) {
-		void* code = mmap(NULL, total, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		void* code = mmap(NULL, total, PROT_READ | PROT_WRITE | PROT_EXEC, CODEMEM_FLAGS, -1, 0);
 		if (code != MAP_FAILED) {
 			jit->codeStart = code;
 			jit->mapped = true;

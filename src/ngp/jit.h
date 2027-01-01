@@ -11,7 +11,10 @@
 // arqGB's (Arqulators gb/jit*) are. NGP_JIT_BACKEND says whether this host has a backend; without one
 // blocks.c runs the same blocks as prepared operations (NGP_BLOCKS), and where the compiler can't build
 // that, nojit.c stands in and the interpreter runs.
-#if defined(__aarch64__) && defined(__linux__)
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#if defined(__aarch64__) && (defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX))
 #define NGP_JIT_BACKEND 1
 #else
 #define NGP_JIT_BACKEND 0

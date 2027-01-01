@@ -7,6 +7,7 @@
 #if NGP_JIT_BACKEND && defined(__aarch64__)
 
 #include "a64/emit.h"
+#include "codemem.h"
 
 // The AArch64 backend, as arqGB's a64/backend.c: x19 holds the CPU's registers (struct Tlcs900), w20 the
 // clocks counted, up from minus those the block may count, x21 what compiled code shares with the run
@@ -27,11 +28,13 @@ enum {
 #define SHARED(field) ((unsigned) offsetof(struct JitShared, field))
 
 static void ngpBackendFlushCode(void* start, void* end) {
-	__builtin___clear_cache((char*) start, (char*) end);
+	codeMemFlush((char*) start, (char*) end);
 }
 
 static void ngpBackendPatch(uint8_t* site, const void* target) {
+	codeMemWrite();
 	patchBranch(site, target);
+	codeMemRun();
 	ngpBackendFlushCode(site, site + 4);
 }
 
@@ -72,12 +75,14 @@ static void emitExitLink(struct Jit* jit, struct Emitter* e) {
 
 static bool ngpBackendInit(struct Jit* jit) {
 	struct Emitter e = { .start = jit->codeNext, .p = jit->codeNext, .end = jit->codeEnd };
+	codeMemWrite();
 	jit->enter = (int (*)(void*)) (void*) e.p;
 	emitEnter(jit, &e);
 	jit->exitRoutine = e.p;
 	emitExit(&e);
 	jit->exitLinkRoutine = e.p;
 	emitExitLink(jit, &e);
+	codeMemRun();
 	ngpBackendFlushCode(jit->codeNext, e.p);
 	jit->codeNext = e.p;
 	return true;
@@ -994,7 +999,7 @@ static void emitInst(struct Compiler* c, const struct Step* step, bool last, boo
 	}
 }
 
-static bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* steps, int count, bool endStep) {
+static inline __attribute__((always_inline)) bool ngpBackendCompileHere(struct Jit* jit, struct Block* block, const struct Step* steps, int count, bool endStep) {
 	struct Compiler* c = calloc(1, sizeof(*c));
 	if (!c) {
 		return false;
@@ -1100,6 +1105,13 @@ static bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct
 	jit->coldNext = k->p;
 	free(c);
 	return true;
+}
+
+static bool ngpBackendCompile(struct Jit* jit, struct Block* block, const struct Step* steps, int count, bool endStep) {
+	codeMemWrite();
+	bool const ok = ngpBackendCompileHere(jit, block, steps, count, endStep);
+	codeMemRun();
+	return ok;
 }
 
 const struct NgpBackend ngpBackend = { .init = ngpBackendInit, .compile = ngpBackendCompile, .patch = ngpBackendPatch };
