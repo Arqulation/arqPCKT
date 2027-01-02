@@ -199,6 +199,7 @@ struct Ws {
 	// The cartridge: its ROM (a power of 2, the game at the top, 0xff below), what the footer says it has,
 	// its SRAM, and the console's boot ROM if one was given (none: the game starts at once)
 	uint8_t* rom;
+	uint8_t* flashLoaded;   // a WonderWitch's flash as loaded: a state holds only what differs from it
 	uint32_t romMask;
 	uint8_t* sram;
 	uint32_t sramSize, sramMask;

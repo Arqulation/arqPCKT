@@ -789,6 +789,14 @@ bool wsLoad(enum WsModel model, const uint8_t* rom, size_t size, const uint8_t* 
 	memset(ws.rom, 0xff, romSize - size);
 	memcpy(ws.rom + romSize - size, rom, size);
 	ws.romMask = romSize - 1;
+	if (ws.hasFlash) {
+		ws.flashLoaded = malloc(romSize);
+		if (!ws.flashLoaded) {
+			wsUnload();
+			return false;
+		}
+		memcpy(ws.flashLoaded, ws.rom, romSize);
+	}
 	if (ramSize && !eeprom) {
 		ws.sram = malloc(ramSize);
 		if (!ws.sram) {
@@ -854,7 +862,8 @@ void wsUnload(void) {
 	free(ws.rom);
 	free(ws.sram);
 	free(ws.boot);
-	ws.rom = ws.sram = ws.boot = NULL;
+	free(ws.flashLoaded);
+	ws.rom = ws.sram = ws.boot = ws.flashLoaded = NULL;
 }
 
 void wsPower(void) {
@@ -1025,10 +1034,15 @@ void wsSaveRead(const uint8_t* data, size_t size) {
 	}
 }
 
-// States: the machine, the SRAM, and a WonderWitch's flash
+// States: the machine, the SRAM, and a WonderWitch's flash. The flash is the program the person loaded,
+// so a state holds a bitmap of the bytes that differ from it and those bytes, every other byte zero: a state
+// never carries the program's image.
+static size_t flashStateSize(void) {
+	return ws.hasFlash ? (ws.romMask + 1) / 8 + ws.romMask + 1 : 0;
+}
 
 size_t wsStateSize(void) {
-	return sizeof ws.m + (ws.hasSram ? ws.sramSize : 0) + (ws.hasFlash ? ws.romMask + 1 : 0);
+	return sizeof ws.m + (ws.hasSram ? ws.sramSize : 0) + flashStateSize();
 }
 
 void wsStateSave(uint8_t* data) {
@@ -1039,7 +1053,15 @@ void wsStateSave(uint8_t* data) {
 		data += ws.sramSize;
 	}
 	if (ws.hasFlash) {
-		memcpy(data, ws.rom, ws.romMask + 1);
+		uint8_t* const mask = data;
+		uint8_t* const changed = data + (ws.romMask + 1) / 8;
+		memset(mask, 0, flashStateSize());
+		for (size_t i = 0; i <= ws.romMask; i++) {
+			if (ws.rom[i] != ws.flashLoaded[i]) {
+				mask[i >> 3] |= (uint8_t) (1u << (i & 7));
+				changed[i] = ws.rom[i];
+			}
+		}
 	}
 }
 
@@ -1069,7 +1091,11 @@ bool wsStateLoad(const uint8_t* data, size_t size) {
 		data += ws.sramSize;
 	}
 	if (ws.hasFlash) {
-		memcpy(ws.rom, data, ws.romMask + 1);
+		uint8_t const* const mask = data;
+		uint8_t const* const changed = data + (ws.romMask + 1) / 8;
+		for (size_t i = 0; i <= ws.romMask; i++) {
+			ws.rom[i] = mask[i >> 3] >> (i & 7) & 1 ? changed[i] : ws.flashLoaded[i];
+		}
 	}
 	v30Loaded();
 	loadedEeprom(&ws.m.eeprom, &console);
